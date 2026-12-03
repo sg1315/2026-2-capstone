@@ -18,9 +18,27 @@
             {% if user.is_authenticated %}
 
                 <!-- 로그인 상태 -->
-                <span class="header-user">
-                    {{ user.name|default:user.username }}님
-                </span>
+                <!-- 이름 클릭 시 메뉴 (이름이 없으면 아이디 표시) -->
+                <div class="header-user-menu" data-user-menu>
+                    <button type="button" class="header-user" aria-haspopup="true" aria-expanded="false"
+                            aria-controls="headerUserDropdown" data-user-menu-toggle>
+                        <span>{{ user.name|default:user.username }}님</span>
+                        <svg class="header-user-caret" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                            <path d="M6 9L12 15L18 9" />
+                        </svg>
+                    </button>
+                    <div class="header-user-dropdown" id="headerUserDropdown" data-user-menu-list hidden>
+                        <div class="header-user-info">
+                            <strong>{{ user.name|default:user.username }}</strong>
+                            <span>@{{ user.username }}</span>
+                        </div>
+                        <a class="header-user-item" href="{% url 'user_profile' %}">개인정보 설정</a>
+                        <form method="POST" action="{% url 'user_logout' %}">
+                            {% csrf_token %}
+                            <button type="submit" class="header-user-item">로그아웃</button>
+                        </form>
+                    </div>
+                </div>
 
                 <form method="POST" action="{% url 'user_logout' %}">
                     {% csrf_token %}
@@ -50,3 +68,31 @@
         </div>
     </div>
 </header>
+
+{% if user.is_authenticated %}
+<script>
+    /* header 이름 클릭 시 메뉴 열기/닫기 (바깥 클릭·ESC 로 닫힘) */
+    (() => {
+        const menu = document.querySelector('[data-user-menu]');
+        if (!menu) return;
+        const toggle = menu.querySelector('[data-user-menu-toggle]');
+        const list = menu.querySelector('[data-user-menu-list]');
+
+        function setOpen(open) {
+            list.hidden = !open;
+            toggle.setAttribute('aria-expanded', String(open));
+        }
+
+        toggle.addEventListener('click', () => setOpen(list.hidden));
+        document.addEventListener('click', (e) => {
+            if (!menu.contains(e.target)) setOpen(false);
+        });
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && !list.hidden) {
+                setOpen(false);
+                toggle.focus();
+            }
+        });
+    })();
+</script>
+{% endif %}

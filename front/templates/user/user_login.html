@@ -29,9 +29,11 @@
             </div>
 
             {% if messages %}
-                <div class="alert alert-danger alert-stack auth-alert" role="alert" aria-live="polite">
-                    {% for message in messages %}<p>{{ message }}</p>{% endfor %}
-                </div>
+                {% for message in messages %}
+                    <div class="alert {% if message.tags == 'success' %}alert-success{% else %}alert-danger{% endif %} alert-stack auth-alert" role="alert" aria-live="polite">
+                        <p>{{ message }}</p>
+                    </div>
+                {% endfor %}
             {% endif %}
 
             <form class="auth-form" method="POST" action="">
