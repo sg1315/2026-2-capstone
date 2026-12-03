@@ -20,6 +20,8 @@ urlpatterns = [
     path('user/signup/', user_views.user_signup, name='user_signup'),
     path('user/signupAction/', user_views.user_signup_action, name='user_signup_action'),
     path('user/search/', user_views.user_search, name='user_search'),
+    path('user/profile/', user_views.user_profile, name='user_profile'),
+    path('user/profile/updateAction/', user_views.user_profile_update_action, name='user_profile_update_action'),
 
     # 업무 관리 (내 업무)
     path('tasks/', task_views.task_list, name='task_list'),

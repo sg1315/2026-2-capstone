@@ -1,0 +1,128 @@
+{% extends 'layouts/workspace.html' %}
+
+{# 개인정보 설정: 이름·이메일 수정, 비밀번호 변경 #}
+
+{% block title %}개인정보 설정{% endblock %}
+
+{% block content %}
+
+    <header class="page-header">
+        <div>
+            <span class="eyebrow">MY ACCOUNT</span>
+            <h1 class="page-title">개인정보 설정</h1>
+            <p class="page-description">이름과 이메일을 수정하거나 비밀번호를 변경할 수 있어요.</p>
+        </div>
+    </header>
+
+    <form class="card form-card" id="profileForm" action="{% url 'user_profile_update_action' %}" novalidate>
+        {% csrf_token %}
+        <div class="stack">
+            <div class="alert alert-danger" role="alert" data-form-alert hidden></div>
+
+            <div class="form-group">
+                <label class="form-label" for="username">아이디</label>
+                <input class="input" type="text" id="username" value="{{ user.username }}" disabled>
+                <p class="form-hint">아이디는 변경할 수 없어요.</p>
+            </div>
+
+            <div class="grid grid-2">
+                <div class="form-group">
+                    <label class="form-label" for="name">이름</label>
+                    <input class="input" type="text" id="name" name="name" value="{{ user.name|default:'' }}"
+                           maxlength="50" autocomplete="name" placeholder="이름을 입력해 주세요">
+                    <p class="form-hint">비워 두면 화면에 아이디가 표시돼요.</p>
+                    <p class="form-error" data-error-for="name" hidden></p>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="email">이메일 <span class="required-mark">*</span></label>
+                    <input class="input" type="email" id="email" name="email" value="{{ user.email|default:'' }}"
+                           autocomplete="email" placeholder="이메일 주소를 입력해 주세요" required>
+                    <p class="form-error" data-error-for="email" hidden></p>
+                </div>
+            </div>
+
+            <hr class="divider">
+
+            <div>
+                <h2 class="form-label">비밀번호 변경</h2>
+                <p class="form-hint">변경할 때만 입력해 주세요. 비워 두면 기존 비밀번호가 유지돼요. 변경이 완료되면 로그아웃되며, 새 비밀번호로 다시 로그인해야 해요.</p>
+            </div>
+
+            <div class="form-group">
+                <label class="form-label" for="current_password">현재 비밀번호</label>
+                <input class="input" type="password" id="current_password" name="current_password"
+                       autocomplete="current-password">
+                <p class="form-error" data-error-for="current_password" hidden></p>
+            </div>
+
+            <div class="grid grid-2">
+                <div class="form-group">
+                    <label class="form-label" for="new_password">새 비밀번호</label>
+                    <input class="input" type="password" id="new_password" name="new_password"
+                           placeholder="영문·숫자·특수문자 포함 8자 이상" autocomplete="new-password">
+                    <p class="form-error" data-error-for="new_password" hidden></p>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="confirm_password">새 비밀번호 확인</label>
+                    <input class="input" type="password" id="confirm_password" name="confirm_password"
+                           placeholder="새 비밀번호를 다시 입력해 주세요" autocomplete="new-password">
+                    <p class="form-error" data-error-for="confirm_password" hidden></p>
+                </div>
+            </div>
+            <p class="form-hint">영문, 숫자, 특수문자를 조합해 8자 이상 입력해 주세요.</p>
+
+            <hr class="divider">
+
+            <div class="cluster justify-end">
+                <a class="btn btn-secondary" href="{{ home_url }}">취소</a>
+                <button class="btn btn-primary" type="submit">저장</button>
+            </div>
+        </div>
+    </form>
+
+{% endblock %}
+
+{% block script %}
+<script>
+    /* 개인정보 저장: 입력값 확인 후 updateAction 으로 전송 (common.js submitForm) */
+    const profileForm = document.getElementById('profileForm');
+
+    /* 회원가입(user_signup.html)과 같은 비밀번호 규칙: 영문·숫자·특수문자 조합 8자 이상 */
+    const PASSWORD_PATTERN = /^(?=.*[a-zA-Z])(?=.*\d)(?=.*[!@#$%^&*()_+~`\-={}\[\]:;"'<>,.?\/]).{8,}$/;
+
+    function validateProfileForm(form) {
+        const errors = {};
+        const email = form.email.value.trim();
+        const currentPassword = form.current_password.value;
+        const newPassword = form.new_password.value;
+        const confirmPassword = form.confirm_password.value;
+
+        if (email === '') {
+            errors.email = '이메일은 필수 입력값입니다.';
+        } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+            errors.email = '올바른 이메일 주소를 입력해 주세요.';
+        }
+
+        // 새 비밀번호·확인 중 하나라도 입력하면 비밀번호 변경
+        if (newPassword || confirmPassword) {
+            if (!currentPassword) errors.current_password = '현재 비밀번호를 입력해 주세요.';
+
+            if (newPassword === '') errors.new_password = '비밀번호를 입력해주세요.';
+            else if (!PASSWORD_PATTERN.test(newPassword)) errors.new_password = '비밀번호는 영문, 숫자, 특수문자 조합 8자 이상이어야 합니다.';
+
+            if (confirmPassword === '') errors.confirm_password = '비밀번호 확인을 입력해주세요.';
+            else if (newPassword && newPassword !== confirmPassword) errors.confirm_password = '비밀번호가 일치하지 않습니다.';
+        }
+        return errors;
+    }
+
+    profileForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        submitForm(profileForm, {
+            url: profileForm.action,
+            validate: validateProfileForm,
+            busyText: '저장 중...',
+        });
+    });
+</script>
+{% endblock %}

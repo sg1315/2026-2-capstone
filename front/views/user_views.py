@@ -1,11 +1,19 @@
+import re
+
 from django.conf import settings
 from django.db.models import Q
 from django.contrib import auth, messages
 from django.http import HttpRequest, JsonResponse
 from django.shortcuts import redirect, render
 
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
+from django.urls import reverse
+from django.views.decorators.http import require_POST
+
 from base.models import User
-from .common import anonymous_only, login_required_json
+
+from .common import anonymous_only, json_error, json_success, login_required_json, login_required_page
 
 
 def main(request):
@@ -117,3 +125,79 @@ def user_search(request):
     return JsonResponse({
         'users': [{'id': u.id, 'username': u.username, 'name': u.name or ''} for u in users],
     })
+
+
+# 비밀번호 규칙: 회원가입 화면(user_signup.html)과 동일 - 영문·숫자·특수문자 조합 8자 이상
+PASSWORD_PATTERN = re.compile(r"""^(?=.*[a-zA-Z])(?=.*\d)(?=.*[!@#$%^&*()_+~`\-={}\[\]:;"'<>,.?/]).{8,}$""")
+PASSWORD_RULE_MESSAGE = '비밀번호는 영문, 숫자, 특수문자 조합 8자 이상이어야 합니다.'
+
+
+@login_required_page
+def user_profile(request):
+    """
+    개인정보 설정 화면 (이름·이메일 수정, 비밀번호 변경)
+    """
+    return render(request, 'user/user_profile.html')
+
+
+@require_POST
+@login_required_json
+def user_profile_update_action(request):
+    """
+    개인정보 수정 (JSON 응답)
+    - 이름·이메일 수정
+    - 새 비밀번호를 입력한 경우에만 현재 비밀번호 확인 후 변경
+    """
+    user = request.user
+    name = request.POST.get('name', '').strip()
+    email = request.POST.get('email', '').strip()
+    current_password = request.POST.get('current_password', '')
+    new_password = request.POST.get('new_password', '')
+    confirm_password = request.POST.get('confirm_password', '')
+
+    errors = {}
+    if len(name) > User._meta.get_field('name').max_length:
+        errors['name'] = '이름은 50자 이하로 입력해 주세요.'
+    if not email:
+        errors['email'] = '이메일은 필수 입력값입니다.'
+    else:
+        try:
+            validate_email(email)
+        except ValidationError:
+            errors['email'] = '올바른 이메일 주소를 입력해 주세요.'
+
+    # 새 비밀번호·확인 중 하나라도 입력하면 비밀번호 변경 (회원가입과 같은 규칙)
+    change_password = bool(new_password or confirm_password)
+    if change_password:
+        if not current_password:
+            errors['current_password'] = '현재 비밀번호를 입력해 주세요.'
+        elif not user.check_password(current_password):
+            errors['current_password'] = '현재 비밀번호가 올바르지 않습니다.'
+
+        if not new_password:
+            errors['new_password'] = '비밀번호를 입력해주세요.'
+        elif not PASSWORD_PATTERN.match(new_password):
+            errors['new_password'] = PASSWORD_RULE_MESSAGE
+
+        if not confirm_password:
+            errors['confirm_password'] = '비밀번호 확인을 입력해주세요.'
+        elif new_password and new_password != confirm_password:
+            errors['confirm_password'] = '비밀번호가 일치하지 않습니다.'
+
+    if errors:
+        return json_error('입력값을 확인해 주세요.', errors)
+
+    user.name = name or None
+    user.email = email
+    if change_password:
+        user.set_password(new_password)
+    user.save()
+
+    if change_password:
+        # 비밀번호 변경 완료 -> 로그아웃 후 새 비밀번호로 다시 로그인
+        auth.logout(request)
+        messages.success(request, '비밀번호가 변경되었습니다. 새 비밀번호로 다시 로그인해 주세요.')
+        return json_success('비밀번호가 변경되었습니다.', reverse('user_login'))
+
+    messages.success(request, '개인정보가 저장되었습니다.')
+    return json_success('개인정보가 저장되었습니다.', reverse('user_profile'))
