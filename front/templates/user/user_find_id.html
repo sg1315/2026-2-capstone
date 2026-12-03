@@ -109,7 +109,7 @@
 
             {% if messages %}
                 {% for message in messages %}
-                    <div class="alert alert-{{ message.tags }} alert-stack auth-alert"
+                    <div class="alert {% if message.tags == 'error' %}alert-danger{% else %}alert-{{ message.tags }}{% endif %} alert-stack auth-alert"
                         role="alert" aria-live="polite">
                         <p>{{ message }}</p>
                     </div>
