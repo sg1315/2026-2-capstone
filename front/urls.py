@@ -20,6 +20,8 @@ urlpatterns = [
     path('user/signup/', user_views.user_signup, name='user_signup'),
     path('user/signupAction/', user_views.user_signup_action, name='user_signup_action'),
     path('user/search/', user_views.user_search, name='user_search'),
+    path('user/profile/', user_views.user_profile, name='user_profile'),
+    path('user/profile/updateAction/', user_views.user_profile_update_action, name='user_profile_update_action'),
 
     # 아이디, 비밀번호 찾기
     path('user/findid/', user_views.user_find_id, name='user_find_id'),

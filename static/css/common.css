@@ -83,11 +83,71 @@
 .header-signup span { font-size: 16px; }   /* 버튼 모양은 .btn .btn-primary */
 
 /* 로그인 후 */
+.header-user-menu { position: relative; }
 .header-user {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 8px;
+    border: 0;
+    border-radius: var(--radius-control);
     color: var(--modi-ink);
+    background: transparent;
+    font: inherit;
     font-size: 13px;
     font-weight: 600;
+    cursor: pointer;
 }
+.header-user:hover,
+.header-user[aria-expanded="true"] { background: #F3F6F9; }
+.header-user-caret {
+    width: 14px;
+    height: 14px;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    transition: transform .15s;
+}
+.header-user[aria-expanded="true"] .header-user-caret { transform: rotate(180deg); }
+
+.header-user-dropdown {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    z-index: 40;
+    min-width: 200px;
+    padding: 6px;
+    border: 1px solid var(--modi-line);
+    border-radius: var(--radius-md);
+    background: var(--color-white);
+    box-shadow: var(--shadow-md);
+}
+.header-user-dropdown[hidden] { display: none; }
+.header-user-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin-bottom: 4px;
+    padding: 8px 10px 10px;
+    border-bottom: 1px solid var(--modi-line);
+}
+.header-user-info strong { color: var(--modi-ink); font-size: 14px; }
+.header-user-info span { color: var(--modi-muted); font-size: 12px; }
+.header-user-item {
+    display: block;
+    width: 100%;
+    padding: 9px 10px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    color: var(--modi-ink);
+    background: transparent;
+    font: inherit;
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+}
+.header-user-item:hover { color: var(--modi-ink); background: #F3F6F9; }
 .logout-icon {                              /* 버튼 모양은 .btn .btn-secondary .btn-sm */
     width: 15px;
     height: 15px;
