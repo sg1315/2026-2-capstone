@@ -96,29 +96,42 @@
                     {% csrf_token %}
                     <div class="grid grid-2">
                         <div class="form-group">
-                            <label class="form-label" for="inputUsername">아이디 <span class="required-mark">*</span></label>
+                            <label class="form-label" for="inputUsername">
+                                아이디 <span class="required-mark">*</span>
+                            </label>
                             <input class="input" id="inputUsername" type="text" name="username"
-                                   placeholder="아이디를 입력해 주세요" autocomplete="username" required>
+                                   placeholder="아이디를 입력해 주세요"
+                                   autocomplete="username" minlength="5" maxlength="20" required>
+                            
+                            <!-- 아이디 중복 확인 결과 -->
+                            <p id="usernameCheckMessage" class="email-check-message"
+                               aria-live="polite"></p>
                         </div>
                         <div class="form-group">
                             <label class="form-label" for="inputName">이름</label>
                             <input class="input" id="inputName" type="text" name="name"
-                                   placeholder="이름을 입력해 주세요" autocomplete="name">
+                                   placeholder="이름을 입력해 주세요" autocomplete="name" maxlength="30" required>
                         </div>
                         <div class="form-group col-span-full">
-                            <label class="form-label" for="inputEmail">이메일 <span class="required-mark">*</span></label>
+                            <label class="form-label" for="inputEmail">
+                                이메일 <span class="required-mark">*</span>
+                            </label>
                             <input class="input" id="inputEmail" type="text" name="email"
-                                   placeholder="이메일 주소를 입력해 주세요" autocomplete="email" required>
+                                   placeholder="이메일 주소를 입력해 주세요"
+                                   autocomplete="email" maxlength="254" required>
+
+                            <!-- 이메일 중복 확인 결과 -->
+                            <p id="emailCheckMessage" class="email-check-message" aria-live="polite"></p>
                         </div>
                         <div class="form-group">
                             <label class="form-label" for="inputPassword">비밀번호 <span class="required-mark">*</span></label>
                             <input class="input" id="inputPassword" type="password" name="password"
-                                   placeholder="영문·숫자·특수문자 포함 8자 이상" autocomplete="new-password" required>
+                                   placeholder="영문·숫자·특수문자 포함 8자 이상" autocomplete="new-password" minlength="8" required>
                         </div>
                         <div class="form-group">
                             <label class="form-label" for="confirmPassword">비밀번호 확인 <span class="required-mark">*</span></label>
                             <input class="input" id="confirmPassword" type="password" name="confirm_password"
-                                   placeholder="비밀번호를 다시 입력해 주세요" autocomplete="new-password" required>
+                                   placeholder="비밀번호를 다시 입력해 주세요" autocomplete="new-password" minlength="8" required>
                         </div>
                     </div>
 
@@ -134,23 +147,240 @@
 </body>
 
 <script>
+    /* 실시간 아이디 중복 확인 */
+    let usernameCheckTimer = null;
+    let usernameCheckRequestId = 0;
+    let checkedUsername = '';
+    let usernameAvailable = null;
+
+    const usernameInput = document.getElementById('inputUsername');
+    const usernameMessage = document.getElementById('usernameCheckMessage');
+
+    // 아이디 입력 시 중복 확인
+    usernameInput.addEventListener('input', function () {
+        clearTimeout(usernameCheckTimer);
+
+        usernameCheckRequestId++;
+        checkedUsername = '';
+        usernameAvailable = null;
+
+        usernameMessage.textContent = '';
+        usernameMessage.className = 'email-check-message';
+
+        const username = usernameInput.value.trim();
+
+        if (!username) return;
+
+        // 아이디 형식 검사
+        const usernameRegex = /^[a-z][a-z0-9]{4,19}$/;
+
+        // 형식이 올바르지 않으면 서버에 요청하지 않음
+        if (!usernameRegex.test(username)) return;
+
+        // 입력이 멈춘 뒤 0.6초 후 중복 확인
+        usernameCheckTimer = setTimeout(() => {
+            checkUsernameAvailability();
+        }, 600);
+    });
+
+    // 아이디 중복 확인 요청
+    async function checkUsernameAvailability() {
+        clearTimeout(usernameCheckTimer);
+
+        const username = usernameInput.value.trim();
+        const usernameRegex = /^[a-z][a-z0-9]{4,19}$/;
+
+        if (!usernameRegex.test(username)) {
+            usernameAvailable = null;
+            checkedUsername = '';
+            usernameMessage.textContent = '';
+            return false;
+        }
+
+        const requestId = ++usernameCheckRequestId;
+
+        usernameMessage.textContent = '아이디 중복 확인 중...';
+        usernameMessage.className = 'email-check-message';
+
+        try {
+            const response = await fetch(
+                `{% url 'user_username_check' %}?username=${encodeURIComponent(username)}`
+            );
+
+            const data = await response.json();
+
+            // 이전 요청 결과이거나 입력값이 변경된 경우 무시
+            if (
+                requestId !== usernameCheckRequestId ||
+                usernameInput.value.trim() !== username
+            ) {
+                return false;
+            }
+
+            usernameMessage.textContent = data.message;
+            usernameMessage.className = data.available
+                ? 'email-check-message success'
+                : 'email-check-message error';
+
+            usernameAvailable = response.ok && data.available === true;
+            checkedUsername = username;
+
+            return usernameAvailable;
+
+        } catch (error) {
+            console.error('아이디 중복 확인 오류:', error);
+
+            usernameMessage.textContent = '아이디 확인 중 오류가 발생했습니다.';
+            usernameMessage.className = 'email-check-message error';
+
+            usernameAvailable = null;
+            checkedUsername = '';
+
+            return false;
+        }
+    }
+
+    /* 실시간 이메일 중복 확인 */
+    let emailCheckTimer = null;
+    let emailCheckRequestId = 0;
+    let checkedEmail = '';
+    let emailAvailable = null;
+
+    const emailInput = document.getElementById('inputEmail');
+    const emailMessage = document.getElementById('emailCheckMessage');
+
+    // 이메일 입력이 변경되면 기존 검사 결과 초기화
+    emailInput.addEventListener('input', function () {
+        clearTimeout(emailCheckTimer);
+
+        emailCheckRequestId++;
+        checkedEmail = '';
+        emailAvailable = null;
+
+        emailMessage.textContent = '';
+        emailMessage.className = 'email-check-message';
+
+        const email = emailInput.value.trim();
+
+        if (!email) return;
+
+        // 입력이 잠시 멈추면 중복 확인 실행
+        emailCheckTimer = setTimeout(() => {
+            checkEmailAvailability();
+        }, 600);
+    });
+
+    // 이메일 중복 확인 요청
+    async function checkEmailAvailability() {
+        clearTimeout(emailCheckTimer);
+
+        const email = emailInput.value.trim();
+
+        const emailRegex = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
+
+        if (!email || !emailRegex.test(email) || email.length > 254) {
+            emailAvailable = null;
+            checkedEmail = '';
+            emailMessage.textContent = '';
+            return false;
+        }
+
+        const requestId = ++emailCheckRequestId;
+
+        emailMessage.textContent = '이메일 중복 확인 중...';
+        emailMessage.className = 'email-check-message';
+
+        try {
+            const response = await fetch(
+                `{% url 'user_email_check' %}?email=${encodeURIComponent(email)}`
+            );
+
+            const data = await response.json();
+
+            // 이전 요청의 결과가 늦게 도착한 경우 무시
+            if (requestId !== emailCheckRequestId ||
+                emailInput.value.trim() !== email) {
+                return false;
+            }
+
+            emailMessage.textContent = data.message;
+            emailMessage.className = data.available
+                ? 'email-check-message success'
+                : 'email-check-message error';
+
+            emailAvailable = response.ok && data.available === true;
+            checkedEmail = email;
+
+            return emailAvailable;
+
+        } catch (error) {
+            console.error('이메일 중복 확인 오류:', error);
+
+            emailMessage.textContent = '이메일 확인 중 오류가 발생했습니다.';
+            emailMessage.className = 'email-check-message error';
+
+            emailAvailable = null;
+            checkedEmail = '';
+
+            return false;
+        }
+    }
+
+
     /* 회원가입 입력값 확인 */
     function inputValid() {
         const username = document.getElementById('inputUsername');
+        const name = document.getElementById('inputName');
         const email = document.getElementById('inputEmail');
         const pw = document.getElementById('inputPassword');
         const conPw = document.getElementById('confirmPassword');
 
+        // 아이디 입력 검사
         if (username.value.trim() === '') {
-            alert('아이디는 필수 입력값입니다.');
+            alert('아이디를 입력해주세요.');
             username.focus();
             return false;
         }
+        // 아이디 형식 검사
+        const usernameRegex = /^[a-z][a-z0-9]{4,19}$/;
+
+        if (!usernameRegex.test(username.value)) {
+            alert('아이디는 영문 소문자로 시작하는 5~20자의 영문 소문자와 숫자만 사용할 수 있습니다.');
+            username.focus();
+            return false;
+        }
+
+        // 이름 입력 검사
+        if (name.value.trim() === '') {
+            alert('이름을 입력해주세요.');
+            name.focus();
+            return false;
+        }
+        // 이름 형식 검사
+        const nameRegex = /^[가-힣a-zA-Z]+(?:\s[가-힣a-zA-Z]+)*$/;
+
+        if (name.value.trim().length > 30 || !nameRegex.test(name.value.trim())) {
+            alert('이름은 한글 또는 영문으로 30자 이내로 입력해주세요.');
+            name.focus();
+            return false;
+        }
+
+        // 이메일 입력 검사
         if (email.value.trim() === '') {
-            alert('이메일은 필수 입력값입니다.');
+            alert('이메일을 입력해주세요.');
             email.focus();
             return false;
         }
+        // 이메일 형식 검사
+        const emailRegex = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
+
+        if (!emailRegex.test(email.value.trim()) || email.value.trim().length > 254) {
+            alert('올바른 이메일 주소를 입력해 주세요.');
+            email.focus();
+            return false;
+        }
+
+        // 비밀번호 입력 검사
         if (pw.value === '') {
             alert('비밀번호를 입력해주세요.');
             pw.focus();
@@ -162,7 +392,7 @@
             return false;
         }
 
-        const pwRegex = /^(?=.*[a-zA-Z])(?=.*\d)(?=.*[!@#$%^&*()_+~`\-={}\[\]:;"'<>,.?\/]).{8,}$/;
+        const pwRegex = /^(?=.*[a-z])(?=.*\d)(?=.*[!@#$%^&*()_+~`\-={}\[\]:;"'<>,.?\/])[a-zA-Z\d!@#$%^&*()_+~`\-={}\[\]:;"'<>,.?\/]{8,}$/;
         if (!pwRegex.test(pw.value)) {
             alert('비밀번호는 영문, 숫자, 특수문자 조합 8자 이상이어야 합니다.');
             pw.focus();
@@ -177,7 +407,20 @@
     }
 
     async function signUp() {
-        if (!inputValid()) return;
+    if (!inputValid()) return;
+
+        // 이메일 중복 확인 결과가 없거나 이메일이 변경된 경우 재검사
+        const currentEmail = emailInput.value.trim();
+
+        if (checkedEmail !== currentEmail || emailAvailable !== true) {
+        const available = await checkEmailAvailability();
+
+        if (!available) {
+            alert('이미 사용 중인 이메일입니다.');
+            emailInput.focus();
+            return;
+        }
+    }
 
         const csrfToken = document.querySelector('[name=csrfmiddlewaretoken]')?.value;
         if (!csrfToken) {

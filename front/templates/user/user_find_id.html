@@ -1,0 +1,257 @@
+
+{% load static %}
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#24364B">
+
+    <title>아이디 찾기 | MODI</title>
+
+    <link rel="icon" type="image/svg+xml" href="{% static 'images/modi-icon.svg' %}">
+    <link rel="stylesheet" href="{% static 'css/app.css' %}">
+    <link rel="stylesheet" href="{% static 'css/common.css' %}">
+
+    <style>
+        /* 아이디 찾기 페이지 전용 스타일 */
+        .find-id-card {
+            width: 470px;
+            padding: 42px 48px 34px;
+        }
+
+        .find-id-card .auth-logo {
+            display: flex;
+            justify-content: center;
+            margin-bottom: 34px;
+        }
+
+        .find-id-card .auth-heading {
+            margin-bottom: 30px;
+            text-align: center;
+        }
+
+        .find-id-description {
+            margin-top: 10px;
+            color: #8491A2;
+            font-size: 13px;
+            line-height: 1.7;
+        }
+
+        .find-id-form {
+            margin-top: 28px;
+        }
+
+        .find-id-submit {
+            margin-top: 10px;
+        }
+
+        .find-id-back {
+            display: flex;
+            justify-content: center;
+            margin-top: 26px;
+        }
+
+        .find-id-back a {
+            color: #585858;
+            font-size: 12px;
+        }
+        .find-id-back a:hover {
+            text-decoration: underline;
+        }
+
+        .find-id-result {
+            margin-top: 25px;
+            padding: 24px 18px;
+            border: 1px solid #E5EBF2;
+            border-radius: 12px;
+            background: #F8FAFD;
+            text-align: center;
+        }
+
+        .find-id-result-label {
+            margin-bottom: 10px;
+            color: #8491A2;
+            font-size: 12px;
+        }
+
+        .find-id-result-value {
+            color: #24364B;
+            font-size: 23px;
+            font-weight: 800;
+            letter-spacing: 1px;
+        }
+
+        .find-id-notice {
+            margin-top: 12px;
+            color: #8491A2;
+            font-size: 12px;
+            line-height: 1.6;
+            text-align: center;
+        }
+    </style>
+</head>
+
+<body class="auth-page">
+
+    <main class="auth-wrap">
+
+        <section class="auth-card find-id-card" aria-labelledby="find-id-title">
+
+            <a class="auth-logo" href="{{ home_url }}" aria-label="MODI 메인으로 이동">
+                <img src="{% static 'images/modi-icon.svg' %}" alt="">
+            </a>
+
+            <div class="auth-heading">
+                <span class="eyebrow">FIND ACCOUNT</span>
+                <h1 id="find-id-title">아이디 찾기</h1>
+            </div>
+
+            {% if messages %}
+                {% for message in messages %}
+                    <div class="alert alert-{{ message.tags }} alert-stack auth-alert"
+                        role="alert" aria-live="polite">
+                        <p>{{ message }}</p>
+                    </div>
+                {% endfor %}
+            {% endif %}
+
+
+            {% if verified %}
+
+                <!-- 본인 확인 완료 -->
+                <div class="find-id-result">
+
+                    <p class="find-id-result-label">
+                        회원님의 아이디입니다.
+                    </p>
+
+                    <p class="find-id-result-value">
+                        {{ found_username }}
+                    </p>
+
+                </div>
+
+                <p class="find-id-notice">
+                    아이디를 확인하셨다면 로그인해 주세요.
+                </p>
+
+                <a href="{% url 'user_login' %}"
+                   class="btn btn-primary btn-lg btn-block find-id-submit">
+                    로그인하기
+                </a>
+
+
+            {% else %}
+
+                {% if verification_sent %}
+
+                    <!-- 인증번호 입력 -->
+                    <form class="auth-form find-id-form"
+                          method="POST"
+                          action="">
+                        {% csrf_token %}
+
+                        <input type="hidden" name="action" value="verify_code">
+
+                        <div class="form-group">
+                            <label class="form-label" for="verificationCode">
+                                인증번호
+                            </label>
+
+                            <input
+                                class="input"
+                                type="text"
+                                id="verificationCode"
+                                name="verification_code"
+                                placeholder="이메일로 받은 인증번호를 입력해 주세요"
+                                autocomplete="one-time-code"
+                                inputmode="numeric"
+                                maxlength="6"
+                                required
+                                autofocus
+                            >
+                        </div>
+
+                        <p class="find-id-notice">
+                            입력하신 이메일로 인증번호를 발송했습니다.
+                        </p>
+
+                        <button
+                            class="btn btn-primary btn-lg btn-block find-id-submit"
+                            type="submit">
+                            인증번호 확인
+                        </button>
+
+                    </form>
+
+                {% else %}
+
+                    <!-- 이름 및 이메일 입력 -->
+                    <form class="auth-form find-id-form"
+                          method="POST"
+                          action="">
+                        {% csrf_token %}
+
+                        <input type="hidden" name="action" value="send_code">
+
+                        <div class="form-group">
+                            <label class="form-label" for="inputName">
+                                이름
+                            </label>
+
+                            <input
+                                class="input"
+                                type="text"
+                                id="inputName"
+                                name="name"
+                                placeholder="이름을 입력해 주세요"
+                                autocomplete="name"
+                                required
+                            >
+                        </div>
+
+                        <div class="form-group">
+                            <label class="form-label" for="inputEmail">
+                                이메일
+                            </label>
+
+                            <input
+                                class="input"
+                                type="email"
+                                id="inputEmail"
+                                name="email"
+                                placeholder="가입한 이메일 주소를 입력해 주세요"
+                                autocomplete="email"
+                                required
+                            >
+                        </div>
+
+                        <button
+                            class="btn btn-primary btn-lg btn-block find-id-submit"
+                            type="submit">
+                            인증번호 발송
+                        </button>
+
+                    </form>
+
+                {% endif %}
+
+                <p class="find-id-back">
+                    <a href="{% url 'user_login' %}">로그인 화면으로 돌아가기</a>
+                </p>
+                <p class="auth-footer">
+                    <span>아직 회원이 아니신가요?</span>
+                    <a href="{% url 'user_signup' %}">회원가입</a>
+                </p>
+
+            {% endif %}
+
+        </section>
+
+        <p class="auth-copyright">© MODI</p>
+
+    </main>
+
+</body>
+</html>

@@ -7,6 +7,10 @@ from django.shortcuts import redirect, render
 from base.models import User
 from .common import anonymous_only, login_required_json
 
+import secrets
+import time
+from django.core.mail import send_mail
+
 
 def main(request):
     return render(request, 'main/main.html')
@@ -63,7 +67,6 @@ def user_signup(request: HttpRequest):
     """
     return render(request, 'user/user_signup.html')
 
-
 def user_signup_action(request: HttpRequest):
     """
     사용자 등록
@@ -75,9 +78,15 @@ def user_signup_action(request: HttpRequest):
         password = request.POST.get('password', '').strip()
         confirm_password = request.POST.get('confirm_password', '').strip()
 
+        # 아이디 중복 확인
         username_check = User.objects.filter(username=username)
         if username_check:
-            return JsonResponse({'message': '현재 사용중인 아이디입니다.'}, status=400)
+            return JsonResponse({'message': '이미 사용 중인 아이디입니다.'}, status=400)
+
+        # 이메일 중복 확인
+        email_check = User.objects.filter(email__iexact=email).exists()
+        if email_check:
+            return JsonResponse({'message': '이미 사용 중인 이메일입니다.'}, status=400)
 
         if not password or not confirm_password:
             return JsonResponse({'message': '비밀번호를 입력해주세요.'}, status=400)
@@ -90,6 +99,62 @@ def user_signup_action(request: HttpRequest):
         user.save()
 
         return JsonResponse({'message': '회원가입이 완료되었습니다.'}, status=200)
+
+    return JsonResponse({'error': '잘못된 요청입니다.'}, status=400)
+
+def user_username_check(request: HttpRequest):
+    """
+    실시간 아이디 중복 확인
+    """
+    if request.method == 'GET':
+        username = request.GET.get('username', '').strip()
+
+        if not username:
+            return JsonResponse({
+                'available': False,
+                'message': '아이디를 입력해주세요.'
+            }, status=400)
+
+        username_check = User.objects.filter(username__iexact=username).exists()
+
+        if username_check:
+            return JsonResponse({
+                'available': False,
+                'message': '이미 사용 중인 아이디입니다.'
+            })
+
+        return JsonResponse({
+            'available': True,
+            'message': '사용 가능한 아이디입니다.'
+        })
+
+    return JsonResponse({'error': '잘못된 요청입니다.'}, status=400)
+
+def user_email_check(request: HttpRequest):
+    """
+    실시간 이메일 중복 확인
+    """
+    if request.method == 'GET':
+        email = request.GET.get('email', '').strip()
+
+        if not email:
+            return JsonResponse({
+                'available': False,
+                'message': '이메일을 입력해주세요.'
+            }, status=400)
+
+        email_check = User.objects.filter(email__iexact=email).exists()
+
+        if email_check:
+            return JsonResponse({
+                'available': False,
+                'message': '이미 사용 중인 이메일입니다.'
+            })
+
+        return JsonResponse({
+            'available': True,
+            'message': '사용 가능한 이메일입니다.'
+        })
 
     return JsonResponse({'error': '잘못된 요청입니다.'}, status=400)
 
@@ -117,3 +182,129 @@ def user_search(request):
     return JsonResponse({
         'users': [{'id': u.id, 'username': u.username, 'name': u.name or ''} for u in users],
     })
+
+def user_find_id(request):
+    """아이디 찾기"""
+
+    # 인증번호 발송
+    if request.method == 'POST' and request.POST.get('action') == 'send_code':
+        name = request.POST.get('name', '').strip()
+        email = request.POST.get('email', '').strip()
+
+        if not name or not email:
+            messages.error(request, '이름과 이메일을 모두 입력해 주세요.')
+            return render(request, 'user/user_find_id.html')
+
+        # 이름과 이메일이 일치하는 회원 확인
+        user = User.objects.filter(
+            name=name,
+            email__iexact=email,
+            is_active=True
+        ).first()
+
+        if not user:
+            messages.error(request, '입력하신 정보와 일치하는 회원을 찾을 수 없습니다.')
+            return render(request, 'user/user_find_id.html')
+
+        # 6자리 인증번호 생성
+        verification_code = str(secrets.randbelow(900000) + 100000)
+
+        # 인증번호 이메일 발송
+        try:
+
+            # print('아이디 찾기 발신 계정:', settings.EMAIL_HOST_USER)
+            # print('아이디 찾기 발신 주소:', settings.DEFAULT_FROM_EMAIL)
+
+            send_mail(
+                '[MODI] 아이디 찾기 인증번호',
+                f'인증번호는 [{verification_code}] 입니다.\n\n'
+                '인증번호는 발송 시점부터 5분 동안 유효합니다.',
+                settings.DEFAULT_FROM_EMAIL,
+                [email],
+                fail_silently=False,
+            )
+        except Exception as e:
+            messages.error(
+                request,
+                f'이메일 발송 오류: {type(e).__name__} - {str(e)}'
+            )
+            return render(request, 'user/user_find_id.html')
+
+        # 세션에 인증정보 저장
+        request.session['find_id_code'] = verification_code
+        request.session['find_id_user_id'] = user.pk
+        request.session['find_id_code_created'] = time.time()
+        request.session['find_id_attempts'] = 0
+
+        messages.success(request, '인증번호를 이메일로 발송했습니다.')
+
+        return render(request, 'user/user_find_id.html', {
+            'verification_sent': True,
+        })
+
+    # 인증번호 확인
+    elif request.method == 'POST' and request.POST.get('action') == 'verify_code':
+        input_code = request.POST.get('verification_code', '').strip()
+
+        saved_code = request.session.get('find_id_code')
+        user_id = request.session.get('find_id_user_id')
+        created_at = request.session.get('find_id_code_created')
+        attempts = request.session.get('find_id_attempts', 0)
+
+        # 인증정보 확인
+        if not saved_code or not user_id or not created_at:
+            messages.error(request, '인증번호를 다시 발송해 주세요.')
+            return render(request, 'user/user_find_id.html')
+
+        # 인증번호 유효시간 확인 (5분)
+        if time.time() - created_at > 300:
+            request.session.pop('find_id_code', None)
+            request.session.pop('find_id_user_id', None)
+            request.session.pop('find_id_code_created', None)
+            request.session.pop('find_id_attempts', None)
+
+            messages.error(request, '인증번호가 만료되었습니다. 다시 발송해 주세요.')
+            return render(request, 'user/user_find_id.html')
+
+        # 인증 시도 횟수 제한
+        if attempts >= 5:
+            request.session.pop('find_id_code', None)
+            request.session.pop('find_id_user_id', None)
+            request.session.pop('find_id_code_created', None)
+            request.session.pop('find_id_attempts', None)
+
+            messages.error(request, '인증번호 입력 횟수를 초과했습니다. 다시 발송해 주세요.')
+            return render(request, 'user/user_find_id.html')
+
+        request.session['find_id_attempts'] = attempts + 1
+
+        # 인증번호 비교
+        if not secrets.compare_digest(input_code, saved_code):
+            messages.error(request, '인증번호가 올바르지 않습니다.')
+            return render(request, 'user/user_find_id.html', {
+                'verification_sent': True,
+            })
+
+        # 사용자 조회
+        user = User.objects.filter(
+            pk=user_id,
+            is_active=True
+        ).first()
+
+        if not user:
+            messages.error(request, '회원 정보를 확인할 수 없습니다.')
+            return render(request, 'user/user_find_id.html')
+
+        # 인증 성공
+        request.session.pop('find_id_code', None)
+        request.session.pop('find_id_user_id', None)
+        request.session.pop('find_id_code_created', None)
+        request.session.pop('find_id_attempts', None)
+
+        return render(request, 'user/user_find_id.html', {
+            'verified': True,
+            'found_username': user.username,
+        })
+
+    return render(request, 'user/user_find_id.html')
+

@@ -21,6 +21,13 @@ urlpatterns = [
     path('user/signupAction/', user_views.user_signup_action, name='user_signup_action'),
     path('user/search/', user_views.user_search, name='user_search'),
 
+    # 아이디, 비밀번호 찾기
+    path('user/findid/', user_views.user_find_id, name='user_find_id'),
+
+    # 회원가입(아이디, 이메일) 실시간 중복 확인
+    path('user/usernameCheck/', user_views.user_username_check, name='user_username_check'),
+    path('user/emailCheck/', user_views.user_email_check, name='user_email_check'),
+
     # 업무 관리 (내 업무)
     path('tasks/', task_views.task_list, name='task_list'),
     path('tasks/<int:task_id>/completeAction/', task_views.task_complete_action, name='task_complete_action'),

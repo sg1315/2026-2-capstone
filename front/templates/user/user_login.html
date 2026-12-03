@@ -55,6 +55,11 @@
                 <button class="btn btn-primary btn-lg btn-block" type="submit">로그인</button>
             </form>
 
+            <p class="account-recovery-links">
+                <a href="{% url 'user_find_id' %}">아이디 찾기</a>
+                <a>|</a>
+                <a href="{% url 'user_signup' %}">비밀번호 찾기</a>
+            </p>
             <p class="auth-footer">
                 <span>아직 회원이 아니신가요?</span>
                 <a href="{% url 'user_signup' %}">회원가입</a>
