@@ -7,9 +7,9 @@
         <!-- 로그인한 사용자에게만 워크스페이스 메뉴 표시 -->
         <div class="sidebar-topline">WORKSPACE</div>
         <div class="sidebar-workspace">
-            <div class="workspace-mark">M</div>
+            <div class="workspace-mark">{{ user.name|default:user.username|slice:":1" }}</div>
             <div class="workspace-copy">
-                <strong>Modi Workspace</strong>
+                <strong>{{ user.name|default:user.username }} Workspace</strong>
                 <span>협업 공간</span>
             </div>
             <span class="workspace-chevron" aria-hidden="true">⌄</span>
@@ -34,7 +34,7 @@
     {% else %}
 
         <!-- 로그인 전에는 워크스페이스 이용 안내 표시 -->
-        <div class="sidebar-topline">WORKSPACE</div>
+        <!-- <div class="sidebar-topline">WORKSPACE</div>
         <section class="sidebar-guest-panel" aria-label="로그인 후 이용 가능한 메뉴">
             <div class="guest-panel-icon" aria-hidden="true">✦</div>
             <span class="guest-panel-kicker">YOUR TEAM SPACE</span>
@@ -61,7 +61,7 @@
                 <span class="guest-footnote-dot"></span>
                 Modi와 더 효율적인 협업을 시작하세요.
             </div>
-        </section>
+        </section> -->
 
     {% endif %}
 

@@ -19,10 +19,12 @@
 
 
     <!-- 사이드바 사용 시 반드시 site-layout으로 감싸야 함 -->
-    <div class="site-layout">
+    <!-- <div class="site-layout"> -->
 
         <!-- sidebar 추가 -->
-        {% include 'includes/sidebar.html' %}
+        {% comment %}
+            {% include 'includes/sidebar.html' %}
+        {% endcomment %}
 
         <!-- 페이지 콘텐츠 -->
         <main class="landing-content">
@@ -189,7 +191,7 @@
                 </div>
             </section>
         </main>
-    </div>
+    <!-- </div> -->
 
     <!-- footer 추가 (현재 미사용) -->
     <!-- {% include 'includes/footer.html' %} -->

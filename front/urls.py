@@ -25,6 +25,7 @@ urlpatterns = [
 
     # 아이디, 비밀번호 찾기
     path('user/findid/', user_views.user_find_id, name='user_find_id'),
+    path('user/findpassword/', user_views.user_find_password, name='user_find_password'),
 
     # 회원가입(아이디, 이메일) 실시간 중복 확인
     path('user/usernameCheck/', user_views.user_username_check, name='user_username_check'),
