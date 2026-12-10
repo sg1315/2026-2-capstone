@@ -1,3 +1,4 @@
+
 {% load static %}
 <!DOCTYPE html>
 <html lang="ko">
@@ -88,6 +89,96 @@
             line-height: 1.6;
             text-align: center;
         }
+
+        /* From Uiverse.io by terenceodonoghue - https://uiverse.io/terenceodonoghue/rare-cow-16 */
+        .modi-loading-overlay {
+            display: none;
+            position: fixed;
+            inset: 0;
+            z-index: 9999;
+            background: rgba(255, 255, 255, 0.82);
+        }
+
+        .modi-loading-overlay.active {
+            display: block;
+        }
+
+        .modi-loader-container {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            border-radius: 50%;
+            height: 96px;
+            width: 96px;
+            animation: modi-loader-rotate 1.2s linear infinite;
+            background-color: #9b59b6;
+            background-image: linear-gradient(#9b59b6, #84cdfa, #5ad1cd);
+        }
+
+        .modi-loader-container span {
+            position: absolute;
+            border-radius: 50%;
+            height: 100%;
+            width: 100%;
+            background-color: #9b59b6;
+            background-image: linear-gradient(#9b59b6, #84cdfa, #5ad1cd);
+        }
+
+        .modi-loader-container span:nth-of-type(1) {
+            filter: blur(5px);
+        }
+
+        .modi-loader-container span:nth-of-type(2) {
+            filter: blur(10px);
+        }
+
+        .modi-loader-container span:nth-of-type(3) {
+            filter: blur(25px);
+        }
+
+        .modi-loader-container span:nth-of-type(4) {
+            filter: blur(50px);
+        }
+
+        .modi-loader-container::after {
+            content: "";
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            right: 10px;
+            bottom: 10px;
+            background-color: #fff;
+            border: solid 5px #fff;
+            border-radius: 50%;
+        }
+
+        .modi-loading-message {
+            position: absolute;
+            top: calc(50% + 76px);
+            left: 50%;
+            transform: translateX(-50%);
+            width: max-content;
+            color: #8491A2;
+            font-size: 13px;
+        }
+
+        .modi-loading-overlay .modi-loader-container {
+            transform: translate(-50%, -50%);
+        }
+
+        @keyframes modi-loader-rotate {
+            from {
+                transform: translate(-50%, -50%) rotate(0deg);
+            }
+            to {
+                transform: translate(-50%, -50%) rotate(360deg);
+            }
+        }
+
+        .find-id-submit:disabled {
+            opacity: 0.75;
+            cursor: wait;
+        }
     </style>
 </head>
 
@@ -135,13 +226,11 @@
 
                 </div>
 
-                <p class="find-id-notice">
-                    아이디를 확인하셨다면 로그인해 주세요.
-                </p>
+                <br>
 
                 <a href="{% url 'user_login' %}"
                    class="btn btn-primary btn-lg btn-block find-id-submit">
-                    로그인하기
+                    로그인
                 </a>
 
 
@@ -176,10 +265,6 @@
                             >
                         </div>
 
-                        <p class="find-id-notice">
-                            입력하신 이메일로 인증번호를 발송했습니다.
-                        </p>
-
                         <button
                             class="btn btn-primary btn-lg btn-block find-id-submit"
                             type="submit">
@@ -190,29 +275,14 @@
 
                 {% else %}
 
-                    <!-- 이름 및 이메일 입력 -->
+                    <!-- 이메일 입력 -->
                     <form class="auth-form find-id-form"
-                          method="POST"
-                          action="">
+                        id="findIdForm"
+                        method="POST"
+                        action="">
                         {% csrf_token %}
 
                         <input type="hidden" name="action" value="send_code">
-
-                        <div class="form-group">
-                            <label class="form-label" for="inputName">
-                                이름
-                            </label>
-
-                            <input
-                                class="input"
-                                type="text"
-                                id="inputName"
-                                name="name"
-                                placeholder="이름을 입력해 주세요"
-                                autocomplete="name"
-                                required
-                            >
-                        </div>
 
                         <div class="form-group">
                             <label class="form-label" for="inputEmail">
@@ -232,6 +302,7 @@
 
                         <button
                             class="btn btn-primary btn-lg btn-block find-id-submit"
+                            id="findIdSubmit"
                             type="submit">
                             인증번호 발송
                         </button>
@@ -255,6 +326,35 @@
         <p class="auth-copyright">© MODI</p>
 
     </main>
+
+    <div class="modi-loading-overlay" id="findIdLoading" role="status" aria-live="polite" aria-hidden="true">
+        <div class="modi-loader-container" aria-hidden="true">
+            <span></span>
+            <span></span>
+            <span></span>
+            <span></span>
+        </div>
+        <p class="modi-loading-message">인증번호를 발송하고 있습니다.</p>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', function () {
+            const form = document.getElementById('findIdForm');
+            const button = document.getElementById('findIdSubmit');
+            const loading = document.getElementById('findIdLoading');
+
+            if (!form || !button || !loading) return;
+
+            form.addEventListener('submit', function (event) {
+                if (!form.checkValidity()) return;
+
+                button.disabled = true;
+                button.textContent = '발송 중...';
+                loading.classList.add('active');
+                loading.setAttribute('aria-hidden', 'false');
+            });
+        });
+    </script>
 
 </body>
 </html>
