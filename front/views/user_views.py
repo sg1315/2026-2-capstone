@@ -191,27 +191,26 @@ def user_search(request):
         'users': [{'id': u.id, 'username': u.username, 'name': u.name or ''} for u in users],
     })
 
+
 def user_find_id(request):
     """아이디 찾기"""
 
     # 인증번호 발송
     if request.method == 'POST' and request.POST.get('action') == 'send_code':
-        name = request.POST.get('name', '').strip()
         email = request.POST.get('email', '').strip()
 
-        if not name or not email:
-            messages.error(request, '이름과 이메일을 모두 입력해 주세요.')
+        if not email:
+            messages.error(request, '이메일을 입력해 주세요.')
             return render(request, 'user/user_find_id.html')
 
-        # 이름과 이메일이 일치하는 회원 확인
+        # 이메일과 일치하는 회원 확인
         user = User.objects.filter(
-            name=name,
             email__iexact=email,
             is_active=True
         ).first()
 
         if not user:
-            messages.error(request, '입력하신 정보와 일치하는 회원을 찾을 수 없습니다.')
+            messages.error(request, '입력하신 이메일로 가입된 회원을 찾을 수 없습니다.')
             return render(request, 'user/user_find_id.html')
 
         # 6자리 인증번호 생성
@@ -219,10 +218,6 @@ def user_find_id(request):
 
         # 인증번호 이메일 발송
         try:
-
-            # print('아이디 찾기 발신 계정:', settings.EMAIL_HOST_USER)
-            # print('아이디 찾기 발신 주소:', settings.DEFAULT_FROM_EMAIL)
-
             send_mail(
                 '[MODI] 아이디 찾기 인증번호',
                 f'인증번호는 [{verification_code}] 입니다.\n\n'
@@ -315,6 +310,87 @@ def user_find_id(request):
         })
 
     return render(request, 'user/user_find_id.html')
+
+
+def user_find_password(request):
+    """비밀번호 찾기"""
+
+    if request.method == 'POST':
+        username = request.POST.get('username', '').strip()
+        email = request.POST.get('email', '').strip()
+
+        if not username or not email:
+            messages.error(request, '아이디와 이메일을 모두 입력해 주세요.')
+            return render(request, 'user/user_find_password.html')
+
+        user = User.objects.filter(
+            username__iexact=username,
+            email__iexact=email,
+            is_active=True
+        ).first()
+
+        if not user:
+            messages.error(request, '입력하신 정보와 일치하는 회원을 찾을 수 없습니다.')
+            return render(request, 'user/user_find_password.html')
+
+        password_chars = [
+            secrets.choice('abcdefghijklmnopqrstuvwxyz'),
+            secrets.choice('ABCDEFGHIJKLMNOPQRSTUVWXYZ'),
+            secrets.choice('0123456789'),
+            secrets.choice('!@#$%^&*()_+-='),
+        ]
+
+        password_pool = (
+            'abcdefghijklmnopqrstuvwxyz'
+            'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+            '0123456789'
+            '!@#$%^&*()_+-='
+        )
+
+        password_chars.extend(
+            secrets.choice(password_pool) for _ in range(8)
+        )
+
+        secrets.SystemRandom().shuffle(password_chars)
+        temporary_password = ''.join(password_chars)
+
+        print('===== 이메일 설정 확인 =====')
+        print('EMAIL_HOST_USER:', repr(settings.EMAIL_HOST_USER))
+        print('DEFAULT_FROM_EMAIL:', repr(settings.DEFAULT_FROM_EMAIL))
+        print('수신 주소:', repr(user.email))
+
+        try:
+            send_count = send_mail(
+                '[MODI] 임시 비밀번호 안내',
+                f'{user.username} 회원님, 안녕하세요.\n\n'
+                f'요청하신 임시 비밀번호를 안내해 드립니다.\n\n'
+                f'임시 비밀번호: {temporary_password}\n\n'
+                '로그인 후 개인정보 설정에서 비밀번호를 변경해 주세요.',
+                settings.DEFAULT_FROM_EMAIL,
+                [user.email],
+                fail_silently=False,
+            )
+
+            if send_count != 1:
+                raise Exception('이메일 발송에 실패했습니다.')
+
+        except Exception as e:
+            print('===== 임시 비밀번호 발송 오류 =====')
+            print(type(e).__name__)
+            print(str(e))
+
+            messages.error(request, '임시 비밀번호 발송에 실패했습니다. 잠시 후 다시 시도해 주세요.')
+            return render(request, 'user/user_find_password.html')
+
+        user.set_password(temporary_password)
+        user.save(update_fields=['password'])
+
+        messages.success(request, '임시 비밀번호를 이메일로 발송했습니다. 이메일을 확인해 주세요.')
+
+        return render(request, 'user/user_find_password.html')
+
+    return render(request, 'user/user_find_password.html')
+
 
 
 # 비밀번호 규칙: 회원가입 화면(user_signup.html)과 동일 - 영문·숫자·특수문자 조합 8자 이상

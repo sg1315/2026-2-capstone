@@ -1,5 +1,11 @@
 import json
 
+import logging
+logger = logging.getLogger(__name__)
+
+from django.conf import settings
+from django.core.mail import send_mail
+
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
@@ -314,6 +320,50 @@ def minutes_tasks(request, project_id, minutes_id):
         'cancel_url': reverse('minutes_detail', args=[project.id, minutes.id]),
     })
 
+def _send_task_assignment_emails(task_ids):
+    """업무 배정 이메일 발송. 발송 성공한 업무만 send_flag='Y' 처리"""
+    for task_id in task_ids:
+        try:
+            task = Task.objects.select_related('user', 'minutes').get(
+                pk=task_id,
+                use_flag='Y',
+            )
+
+            if not task.user or not task.user.email:
+                continue
+
+            due_date = (
+                timezone.localtime(task.due_at).strftime('%Y년 %m월 %d일')
+                if task.due_at else '미정'
+            )
+
+            subject = '[MODI] 새로운 업무가 배정되었습니다.'
+
+            message = (
+                f"안녕하세요, {task.user.name or task.user.username}님.\n\n"
+                f"MODI에서 새로운 업무가 배정되었습니다.\n\n"
+                f"[업무 내용]\n{task.content}\n\n"
+                f"[마감 날짜]\n{due_date}\n\n"
+                f"업무 내용을 확인하고 마감일까지 완료해 주세요.\n\n"
+                f"감사합니다.\nMODI 드림"
+            )
+
+            sent_count = send_mail(
+                subject,
+                message,
+                settings.DEFAULT_FROM_EMAIL,
+                [task.user.email],
+                fail_silently=False,
+            )
+
+            if sent_count == 1:
+                Task.objects.filter(pk=task_id).update(send_flag='Y')
+
+        except Exception:
+            logger.exception(
+                '업무 배정 이메일 발송 실패 (Task ID: %s)',
+                task_id,
+            )
 
 def _clean_task_rows(raw, minutes, member_ids):
     """
@@ -359,41 +409,110 @@ def _clean_task_rows(raw, minutes, member_ids):
 @require_POST
 @login_required_json
 def minutes_tasks_save_action(request, project_id, minutes_id):
-    """업무 배정 저장 (JSON 응답). 삭제는 use_flag='N'"""
+    """업무 배정 저장 (JSON 응답). 변경된 업무만 이메일 발송"""
     try:
         project, minutes = get_editable_minutes(request.user, project_id, minutes_id)
     except Http404:
         return json_error('회의록을 찾을 수 없거나 접근 권한이 없습니다.', status=404)
     except PermissionDenied as e:
         return json_error(str(e), status=403)
+
     if minutes.ai_status in ('W', 'R'):
         return json_error('AI 분석 중에는 업무를 저장할 수 없습니다. 분석이 끝나면 업무 목록이 새로 만들어집니다.', status=409)
 
     member_ids = {u.id for u in project_members(project)}
     rows, error = _clean_task_rows(request.POST.get('tasks'), minutes, member_ids)
+
     if error:
         return json_error(error)
 
     user = request.user
     now = timezone.now()
+    pending_task_ids = []
+
     with transaction.atomic():
+        existing_tasks = {
+            task.id: task
+            for task in Task.objects.select_for_update().filter(
+                minutes=minutes,
+                use_flag='Y',
+            )
+        }
+
         for row in rows:
             if row['deleted']:
-                Task.objects.filter(pk=row['id'], minutes=minutes).update(use_flag='N', updated_by=user, updated_at=now)
-            elif row['id'] is None:
-                Task.objects.create(minutes=minutes, user_id=row['user_id'], content=row['content'],
-                                    due_at=row['due_at'], complete_flag='N', created_by=user, updated_by=user)
-            else:
-                Task.objects.filter(pk=row['id'], minutes=minutes).update(
-                    user_id=row['user_id'], content=row['content'], due_at=row['due_at'],
-                    updated_by=user, updated_at=now,
+                Task.objects.filter(
+                    pk=row['id'],
+                    minutes=minutes,
+                ).update(
+                    use_flag='N',
+                    updated_by=user,
+                    updated_at=now,
                 )
 
-    unassigned = Task.objects.filter(minutes=minutes, use_flag='Y', user__isnull=True).count()
-    message = '업무 배정을 저장했습니다.' + (f' 담당자가 없는 업무가 {unassigned}건 남아 있습니다.' if unassigned else '')
-    messages.success(request, message)
-    return json_success(message, reverse('minutes_detail', args=[project.id, minutes.id]))
+            elif row['id'] is None:
+                task = Task.objects.create(
+                    minutes=minutes,
+                    user_id=row['user_id'],
+                    content=row['content'],
+                    due_at=row['due_at'],
+                    complete_flag='N',
+                    send_flag='N',
+                    created_by=user,
+                    updated_by=user,
+                )
 
+                if task.user_id:
+                    pending_task_ids.append(task.id)
+
+            else:
+                old_task = existing_tasks[row['id']]
+
+                changed = (
+                    old_task.content != row['content']
+                    or old_task.user_id != row['user_id']
+                    or old_task.due_at != row['due_at']
+                )
+
+                Task.objects.filter(
+                    pk=row['id'],
+                    minutes=minutes,
+                ).update(
+                    user_id=row['user_id'],
+                    content=row['content'],
+                    due_at=row['due_at'],
+                    updated_by=user,
+                    updated_at=now,
+                    **({'send_flag': 'N'} if changed else {}),
+                )
+
+                if row['user_id'] and (
+                    changed or old_task.send_flag == 'N'
+                ):
+                    pending_task_ids.append(row['id'])
+
+        if pending_task_ids:
+            transaction.on_commit(
+                lambda ids=tuple(pending_task_ids): _send_task_assignment_emails(ids)
+            )
+
+    unassigned = Task.objects.filter(
+        minutes=minutes,
+        use_flag='Y',
+        user__isnull=True,
+    ).count()
+
+    message = '업무 배정을 저장했습니다.' + (
+        f' 담당자가 없는 업무가 {unassigned}건 남아 있습니다.'
+        if unassigned else ''
+    )
+
+    messages.success(request, message)
+
+    return json_success(
+        message,
+        reverse('minutes_detail', args=[project.id, minutes.id]),
+    )
 
 @login_required_page
 def minutes_file(request, project_id, minutes_id, file_id):
