@@ -5,7 +5,9 @@ import anthropic
 from django.conf import settings
 from pydantic import BaseModel
 
-from .prompts import MINUTES_SYSTEM_PROMPT, build_minutes_user_prompt
+from .prompts import (
+    MINUTES_SYSTEM_PROMPT, TASKS_SYSTEM_PROMPT, build_minutes_user_prompt, build_tasks_user_prompt,
+)
 
 
 class AnalysisError(Exception):
@@ -24,6 +26,11 @@ class MinutesAnalysis(BaseModel):
     tasks: List[ExtractedTask]
 
 
+class TaskExtraction(BaseModel):
+    """사용자가 고친 회의 정리로 업무 목록만 다시 만들 때"""
+    tasks: List[ExtractedTask]
+
+
 def _client():
     # 키가 비어 있으면 SDK 가 환경변수(ANTHROPIC_API_KEY 등)에서 찾는다
     workspace_id = getattr(settings, 'ANTHROPIC_WORKSPACE_ID', '')
@@ -37,13 +44,30 @@ def _client():
 
 def analyze_minutes(**prompt_kwargs) -> MinutesAnalysis:
     """prompt_kwargs: build_minutes_user_prompt() 인자"""
+    # Haiku 5.5 의 기본 effort(medium)는 같은 원문에서도 실행마다 업무 수가 크게 흔들렸다 (예: 3~8건).
+    # high 로 올리면 거의 일정해진다 (7·7·6건). 대신 정리 시간이 약 10~30초 -> 35~60초로 늘지만,
+    # 최초 분석은 백그라운드에서 돌기 때문에 사용자가 기다리는 요청을 붙잡지 않는다.
+    return _parse(MINUTES_SYSTEM_PROMPT, build_minutes_user_prompt(**prompt_kwargs), MinutesAnalysis, 16000,
+                  effort='high')
+
+
+def extract_tasks(**prompt_kwargs) -> TaskExtraction:
+    """prompt_kwargs: build_tasks_user_prompt() 인자. 확정된 회의 정리를 기준으로 업무만 추출"""
+    # 사람이 확정한 정리에서 업무만 옮겨 적는 단순한 작업이라 effort 를 낮춘다.
+    # (Haiku 5.5 는 기본 effort 가 medium 이라 thinking 에 시간이 걸림. low: 약 6초 -> 3초, 결과는 동일)
+    return _parse(TASKS_SYSTEM_PROMPT, build_tasks_user_prompt(**prompt_kwargs), TaskExtraction, 4000,
+                  effort='low')
+
+
+def _parse(system, user_prompt, output_format, max_tokens, effort=None):
     try:
         response = _client().messages.parse(
             model=settings.CLAUDE_MINUTES_MODEL,
-            max_tokens=16000,
-            system=MINUTES_SYSTEM_PROMPT,
-            messages=[{'role': 'user', 'content': build_minutes_user_prompt(**prompt_kwargs)}],
-            output_format=MinutesAnalysis,
+            max_tokens=max_tokens,
+            system=system,
+            messages=[{'role': 'user', 'content': user_prompt}],
+            output_format=output_format,
+            **({'output_config': {'effort': effort}} if effort else {}),
         )
     except anthropic.AuthenticationError as e:
         raise AnalysisError('Claude API 키가 없거나 올바르지 않습니다.') from e
