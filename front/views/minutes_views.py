@@ -15,7 +15,8 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from base.ai.pipeline import parse_due_date, start_minutes_analysis
+from base.ai.claude import AnalysisError
+from base.ai.pipeline import format_summary, parse_due_date, regenerate_tasks, start_minutes_analysis
 from base.models import Minutes, MinutesFile, Task, UserProject
 from .common import json_error, json_success, login_required_json, login_required_page
 from .files import (
@@ -28,6 +29,7 @@ from .project_views import get_project_or_404
 DOC_TYPE_DOCUMENT = '0'  # 회의 자료 (doc, ppt, excel, pdf ...)
 DOC_TYPE_AUDIO = '1'     # 원본 음성파일 (AI 정리 결과는 Minutes.summary)
 TASK_CONTENT_MAX_LENGTH = 1000
+SUMMARY_MAX_LENGTH = 20000
 
 
 def get_minutes_or_404(user, project_id, minutes_id):
@@ -293,32 +295,70 @@ def minutes_detail(request, project_id, minutes_id):
         'tasks': tasks,
         'unassigned_count': sum(1 for t in tasks if t.user_id is None),
         'ai_running': minutes.ai_status in ('W', 'R'),
-        'can_edit': can_edit_minutes(request.user, project, minutes),  # 수정/삭제/업무 배정 버튼 표시
+        'can_edit': can_edit_minutes(request.user, project, minutes),  # 수정/삭제/정리 수정/업무 배정 표시
+        # 회의 정리 수정 + 업무 배정을 이 화면에서 한다 (저장: minutes_summary_save_action, minutes_tasks_save_action)
+        'members': project_members(project),
+        'content_max_length': TASK_CONTENT_MAX_LENGTH,
+        'summary_max_length': SUMMARY_MAX_LENGTH,
+        'summary_text': format_summary(minutes.summary),  # 구역 제목 앞 빈 줄 (예전에 저장된 정리도 같은 모양으로)
     })
 
 
 @login_required_page
 def minutes_tasks(request, project_id, minutes_id):
-    """
-    업무 배정 화면: 회의록 분석으로 만들어진 업무를 프로젝트 참여자에게 배정한다.
-    (업무 내용·마감일 수정, 삭제, 직접 추가도 가능) 저장은 minutes_tasks_save_action.
-    업무 목록이 만들어진 뒤(분석 완료)에만 들어올 수 있다.
-    """
-    project, minutes = get_editable_minutes(request.user, project_id, minutes_id)
-    tasks = Task.objects.filter(minutes=minutes, use_flag='Y').select_related('user').order_by('id')
-    if minutes.ai_status != 'D' and not tasks.exists():
-        messages.info(request, '음성파일 분석으로 업무 목록이 만들어진 뒤에 업무를 배정할 수 있습니다.')
-        return redirect('minutes_detail', project.id, minutes.id)
+    """예전 업무 배정 화면 주소. 이제 회의록 상세의 업무 목록에서 바로 배정한다."""
+    project, minutes = get_minutes_or_404(request.user, project_id, minutes_id)
+    return redirect(reverse('minutes_detail', args=[project.id, minutes.id]) + '#taskSection')
 
-    return render(request, 'minutes/minute_tasks.html', {
-        'project': project,
-        'minutes': minutes,
-        'tasks': tasks,
-        'members': project_members(project),
-        'content_max_length': TASK_CONTENT_MAX_LENGTH,
-        'action_url': reverse('minutes_tasks_save_action', args=[project.id, minutes.id]),
-        'cancel_url': reverse('minutes_detail', args=[project.id, minutes.id]),
-    })
+
+@require_POST
+@login_required_json
+def minutes_summary_save_action(request, project_id, minutes_id):
+    """
+    AI 회의 정리 수정 (JSON 응답)
+    - regenerate='1' 이면 저장한 회의 정리를 기준으로 업무 목록을 다시 만든다 (기존 업무는 교체)
+    - 아니면 회의 정리만 저장하고 업무 목록은 그대로 둔다
+    재생성이 실패해도 회의 정리는 저장된 상태로 남는다.
+    """
+    try:
+        project, minutes = get_editable_minutes(request.user, project_id, minutes_id)
+    except Http404:
+        return json_error('회의록을 찾을 수 없거나 접근 권한이 없습니다.', status=404)
+    except PermissionDenied as e:
+        return json_error(str(e), status=403)
+
+    if minutes.ai_status in ('W', 'R'):
+        return json_error('AI 분석 중에는 회의 정리를 수정할 수 없습니다. 분석이 끝난 뒤 다시 시도해 주세요.', status=409)
+
+    summary = format_summary(request.POST.get('summary', ''))
+    regenerate = request.POST.get('regenerate') == '1'
+    if not summary:
+        return json_error('입력값을 확인해 주세요.', {'summary': '회의 정리 내용을 입력해 주세요.'})
+    if len(summary) > SUMMARY_MAX_LENGTH:
+        return json_error('입력값을 확인해 주세요.', {'summary': f'회의 정리는 {SUMMARY_MAX_LENGTH}자 이하로 입력해 주세요.'})
+
+    minutes.summary = summary
+    minutes.updated_by = request.user
+    # 필드를 지정해 저장: 백그라운드 분석이 쓰는 ai_status/transcript 를 덮어쓰지 않도록
+    minutes.save(update_fields=['summary', 'updated_by', 'updated_at'])
+
+    detail_url = reverse('minutes_detail', args=[project.id, minutes.id])
+    if not regenerate:
+        messages.success(request, '회의 정리를 저장했습니다.')
+        return json_success('회의 정리를 저장했습니다.', detail_url)
+
+    try:
+        count = regenerate_tasks(minutes, request.user)
+    except AnalysisError as e:
+        message = f'회의 정리는 저장했지만 업무 목록을 다시 만들지 못했습니다. ({e})'
+        messages.warning(request, message)
+        return json_success(message, detail_url)
+
+    message = (f'회의 정리를 저장하고 업무 {count}건을 다시 만들었습니다. 담당자와 마감일을 확인해 주세요.'
+               if count else '회의 정리를 저장했습니다. 정리 내용에서 정해진 업무를 찾지 못했습니다.')
+    messages.success(request, message)
+    return json_success(message, detail_url + '#taskSection')
+
 
 def _send_task_assignment_emails(task_ids):
     """업무 배정 이메일 발송. 발송 성공한 업무만 send_flag='Y' 처리"""

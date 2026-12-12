@@ -53,6 +53,7 @@ urlpatterns = [
     path('project/<int:project_id>/minutes/<int:minutes_id>/updateAction/', minutes_views.minutes_update_action, name='minutes_update_action'),
     path('project/<int:project_id>/minutes/<int:minutes_id>/deleteAction/', minutes_views.minutes_delete_action, name='minutes_delete_action'),
     path('project/<int:project_id>/minutes/<int:minutes_id>/analyzeAction/', minutes_views.minutes_analyze_action, name='minutes_analyze_action'),
+    path('project/<int:project_id>/minutes/<int:minutes_id>/summary/saveAction/', minutes_views.minutes_summary_save_action, name='minutes_summary_save_action'),
     path('project/<int:project_id>/minutes/<int:minutes_id>/tasks/', minutes_views.minutes_tasks, name='minutes_tasks'),
     path('project/<int:project_id>/minutes/<int:minutes_id>/tasks/saveAction/', minutes_views.minutes_tasks_save_action, name='minutes_tasks_save_action'),
     path('project/<int:project_id>/minutes/<int:minutes_id>/files/<int:file_id>/', minutes_views.minutes_file, name='minutes_file'),

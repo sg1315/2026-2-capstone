@@ -1076,3 +1076,35 @@ a.file-name:hover { color: var(--modi-blue-strong); text-decoration: underline; 
 .user-chip-remove:hover { color: var(--color-white); background: var(--color-danger); }
 
 /* workspace 끝 */
+
+/* 회의록 상세: AI 회의 정리 수정 */
+.summary-input {
+    min-height: 320px;
+    font-size: 15px;
+    line-height: 1.85;
+}
+
+/* 회의록 상세: 업무 목록 (행을 클릭하면 아래에 편집 패널이 열림) */
+.task-help { font-size: var(--font-size-sm); }
+.task-table.is-editable tr[data-task-row] { cursor: pointer; }
+.task-table tr[data-task-row]:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: -2px;
+}
+.task-table tr[data-task-row].is-open td { background: var(--color-brand-50); border-bottom-color: transparent; }
+.task-table tr[data-task-row].is-deleted [data-view] {
+    color: var(--color-text-muted);
+    text-decoration: line-through;
+}
+.task-table tr[data-task-row] .badge { margin-left: var(--space-2); vertical-align: middle; }
+.task-table .task-edit-row > td {
+    padding: 0 1rem 1rem;
+    background: var(--color-brand-50);
+}
+.table tbody tr.task-edit-row:hover { background: transparent; }
+.task-table th:nth-child(2), .task-table th:nth-child(3) { width: 9rem; }
+.summary-input[readonly] {
+    color: var(--color-text-muted);
+    background: var(--color-gray-50);
+    cursor: progress;
+}

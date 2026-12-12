@@ -109,7 +109,7 @@
                     {% endif %}
                     {% if can_edit and has_audio and not ai_running %}
                         <form method="POST" action="{% url 'minutes_analyze_action' project.id minutes.id %}"
-                              data-confirm-action="음성파일을 다시 분석할까요?&#10;AI 가 만든 기존 업무 목록은 새 결과로 바뀝니다.">
+                              data-confirm-action="음성파일을 다시 분석할까요?&#10;직접 고친 회의 정리와 업무 목록·배정 내용은 새 분석 결과로 바뀝니다.">
                             {% csrf_token %}
                             <button class="btn btn-secondary btn-sm" type="submit">{% if minutes.ai_status == 'N' %}분석 시작{% else %}다시 분석{% endif %}</button>
                         </form>
@@ -126,40 +126,169 @@
                 <div class="alert alert-warning mt-4"><p>{{ minutes.ai_message }} · docx/pptx/xlsx/pdf 형식으로 다시 올리면 분석에 반영됩니다.</p></div>
             {% endif %}
 
-            {% if minutes.summary %}
-                <div class="prose mt-4">{{ minutes.summary }}</div>
+            {% if minutes.summary or minutes.ai_status == 'D' %}
+                {# AI 회의 정리: 작성자/프로젝트 생성자가 직접 고칠 수 있다 (저장: minutes_summary_save_action) #}
+                <div class="section-header mt-4 mb-0">
+                    <h3 class="form-label mb-0">회의 정리</h3>
+                    {% if can_edit and not ai_running %}
+                        <button type="button" class="btn btn-secondary btn-sm" id="summaryEditOpen">정리 수정</button>
+                    {% endif %}
+                </div>
+                <div class="prose mt-2" id="summaryView">{{ summary_text|default:'정리된 내용이 없습니다.' }}</div>
+
+                {% if can_edit and not ai_running %}
+                    <form class="stack mt-2" id="summaryForm" action="{% url 'minutes_summary_save_action' project.id minutes.id %}" novalidate hidden>
+                        {% csrf_token %}
+                        <div class="alert alert-danger" role="alert" data-form-alert hidden></div>
+                        <div class="form-group">
+                            <label class="form-label" for="summaryInput">회의 정리 <span class="required-mark">*</span></label>
+                            <textarea class="textarea summary-input" id="summaryInput" name="summary" rows="16" maxlength="{{ summary_max_length }}">{{ summary_text }}</textarea>
+                            <p class="form-error" data-error-for="summary" hidden></p>
+                            <p class="form-hint">AI 가 잘못 정리한 부분을 고쳐 주세요. '저장'은 회의 정리만 저장하고 업무 목록은 그대로 둡니다. '저장 후 업무 재생성'은 고친 정리를 기준으로 업무 목록을 새로 만듭니다. (지금 업무 목록과 배정 내용은 새 목록으로 바뀝니다)</p>
+                        </div>
+                        <p class="alert alert-info mb-0" id="summaryBusy" role="status" hidden>고친 회의 정리를 기준으로 업무 목록을 만들고 있습니다. 끝나면 자동으로 새로고침되며, 그동안 회의 정리는 수정할 수 없습니다.</p>
+                        <div class="cluster justify-end">
+                            <button type="button" class="btn btn-secondary" id="summaryEditCancel">취소</button>
+                            <button type="submit" class="btn btn-secondary" data-regenerate="0">저장</button>
+                            <button type="submit" class="btn btn-primary" data-regenerate="1">저장 후 업무 재생성</button>
+                        </div>
+                    </form>
+                {% endif %}
             {% endif %}
 
             {% if minutes.ai_status == 'D' or tasks %}
-                <div class="section-header mt-4 mb-0">
-                    <h3 class="form-label mb-0">업무 목록</h3>
-                    {% if can_edit and not ai_running %}
-                        <a class="btn btn-primary btn-sm" href="{% url 'minutes_tasks' project.id minutes.id %}">업무 배정하기</a>
+                <section id="taskSection" class="mt-4">
+                    <div class="section-header mb-0">
+                        <h3 class="form-label mb-0">업무 목록</h3>
+                        {% if can_edit and not ai_running %}
+                            <span class="text-muted task-help">업무를 클릭하면 내용·담당자·마감일을 고칠 수 있습니다.</span>
+                        {% endif %}
+                    </div>
+                    {% if unassigned_count and can_edit and not ai_running %}
+                        <div class="alert alert-info mt-2"><p>담당자가 정해지지 않은 업무가 {{ unassigned_count }}건 있습니다. 업무를 클릭해 프로젝트 참여자에게 배정해 주세요.</p></div>
                     {% endif %}
-                </div>
-                {% if unassigned_count and can_edit and not ai_running %}
-                    <div class="alert alert-info mt-2"><p>담당자가 정해지지 않은 업무가 {{ unassigned_count }}건 있습니다. '업무 배정하기'에서 프로젝트 참여자에게 배정해 주세요.</p></div>
-                {% endif %}
-                {% if tasks %}
-                    <div class="table-wrap">
-                        <table class="table">
+
+                    {% if can_edit and not ai_running %}
+                        {# 업무 배정 (저장: minutes_tasks_save_action). 행을 클릭하면 바로 아래에 편집 패널이 열린다 #}
+                        <form class="stack mt-2" id="taskForm" action="{% url 'minutes_tasks_save_action' project.id minutes.id %}" novalidate>
+                            {% csrf_token %}
+                            <div class="alert alert-danger" role="alert" data-form-alert hidden></div>
+                            {% if not members %}
+                                <div class="alert alert-warning"><p>프로젝트 참여자가 없습니다. 프로젝트 수정에서 참여자를 먼저 추가해 주세요.</p></div>
+                            {% endif %}
+                    {% endif %}
+
+                    <div class="table-wrap {% if not can_edit or ai_running %}mt-2{% endif %}" id="taskTableWrap" {% if not tasks %}hidden{% endif %}>
+                        <table class="table task-table {% if can_edit and not ai_running %}is-editable{% endif %}">
                             <thead>
                                 <tr><th>업무</th><th>담당자</th><th>마감일</th></tr>
                             </thead>
-                            <tbody>
+                            <tbody id="taskRows">
                                 {% for task in tasks %}
-                                    <tr>
-                                        <td>{{ task.content }}</td>
-                                        <td>{% if task.user %}{{ task.user.name|default:task.user.username }}{% else %}<span class="text-muted">미지정</span>{% endif %}</td>
-                                        <td>{{ task.due_at|date:"Y.m.d"|default:"-" }}</td>
+                                    <tr data-task-row data-task-id="{{ task.id }}" {% if can_edit and not ai_running %}tabindex="0" aria-expanded="false"{% endif %}>
+                                        <td>
+                                            <span data-view="content">{{ task.content }}</span>
+                                            <span class="badge badge-warning" data-changed-badge hidden>수정됨</span>
+                                            <span class="badge badge-danger" data-deleted-badge hidden>삭제 예정</span>
+                                        </td>
+                                        <td data-view="user_id">{% if task.user %}{{ task.user.name|default:task.user.username }}{% else %}<span class="text-muted">미지정</span>{% endif %}</td>
+                                        <td data-view="due_date">{{ task.due_at|date:"Y.m.d"|default:"-" }}</td>
                                     </tr>
+                                    {% if can_edit and not ai_running %}
+                                        <tr class="task-edit-row" data-task-editor hidden>
+                                            <td colspan="3">
+                                                <div class="panel stack">
+                                                    <div class="section-header mb-0">
+                                                        <span class="form-label mb-0" data-task-no>업무 {{ forloop.counter }}</span>
+                                                        <div class="cluster">
+                                                            <button type="button" class="btn btn-ghost btn-sm" data-row-delete>삭제</button>
+                                                            <button type="button" class="btn btn-secondary btn-sm" data-row-close>접기 ▲</button>
+                                                        </div>
+                                                    </div>
+                                                    <div class="form-group">
+                                                        <label class="form-label" for="task-content-{{ task.id }}">업무 내용 <span class="required-mark">*</span></label>
+                                                        <textarea class="textarea" id="task-content-{{ task.id }}" rows="2" maxlength="{{ content_max_length }}" data-field="content">{{ task.content }}</textarea>
+                                                    </div>
+                                                    <div class="grid grid-2">
+                                                        <div class="form-group">
+                                                            <label class="form-label" for="task-user-{{ task.id }}">담당자</label>
+                                                            <select class="select" id="task-user-{{ task.id }}" data-field="user_id">
+                                                                <option value="">미지정</option>
+                                                                {% for member in members %}
+                                                                    <option value="{{ member.id }}" data-label="{{ member.name|default:member.username }}" {% if member.id == task.user_id %}selected{% endif %}>{{ member.name|default:member.username }}{% if member.name %} (@{{ member.username }}){% endif %}</option>
+                                                                {% endfor %}
+                                                            </select>
+                                                        </div>
+                                                        <div class="form-group">
+                                                            <label class="form-label" for="task-due-{{ task.id }}">마감일</label>
+                                                            <input class="input" type="date" id="task-due-{{ task.id }}" data-field="due_date" value="{{ task.due_at|date:'Y-m-d' }}">
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    {% endif %}
                                 {% endfor %}
                             </tbody>
                         </table>
                     </div>
-                {% else %}
-                    <p class="text-muted">회의에서 정해진 업무가 없습니다.</p>
-                {% endif %}
+                    <p class="text-muted mt-2" id="taskEmpty" {% if tasks %}hidden{% endif %}>회의에서 정해진 업무가 없습니다.{% if can_edit and not ai_running %} 아래에서 직접 추가할 수 있습니다.{% endif %}</p>
+
+                    {% if can_edit and not ai_running %}
+                            {# 새 업무 템플릿: 목록 행 + 편집 행 (JS 가 복사해서 씀, id 는 복사할 때 붙인다) #}
+                            <template id="taskRowTemplate">
+                                <tr data-task-row tabindex="0" aria-expanded="true">
+                                    <td>
+                                        <span data-view="content"><span class="text-muted">(내용 없음)</span></span>
+                                        <span class="badge badge-brand">새 업무</span>
+                                    </td>
+                                    <td data-view="user_id"><span class="text-muted">미지정</span></td>
+                                    <td data-view="due_date">-</td>
+                                </tr>
+                                <tr class="task-edit-row" data-task-editor>
+                                    <td colspan="3">
+                                        <div class="panel stack">
+                                            <div class="section-header mb-0">
+                                                <span class="form-label mb-0" data-task-no>업무</span>
+                                                <div class="cluster">
+                                                    <button type="button" class="btn btn-ghost btn-sm" data-row-delete>삭제</button>
+                                                    <button type="button" class="btn btn-secondary btn-sm" data-row-close>접기 ▲</button>
+                                                </div>
+                                            </div>
+                                            <div class="form-group">
+                                                <label class="form-label" data-for="content">업무 내용 <span class="required-mark">*</span></label>
+                                                <textarea class="textarea" rows="2" maxlength="{{ content_max_length }}" data-field="content" placeholder="예: 로그인 API 에 토큰 만료 처리 추가"></textarea>
+                                            </div>
+                                            <div class="grid grid-2">
+                                                <div class="form-group">
+                                                    <label class="form-label" data-for="user_id">담당자</label>
+                                                    <select class="select" data-field="user_id">
+                                                        <option value="">미지정</option>
+                                                        {% for member in members %}
+                                                            <option value="{{ member.id }}" data-label="{{ member.name|default:member.username }}">{{ member.name|default:member.username }}{% if member.name %} (@{{ member.username }}){% endif %}</option>
+                                                        {% endfor %}
+                                                    </select>
+                                                </div>
+                                                <div class="form-group">
+                                                    <label class="form-label" data-for="due_date">마감일</label>
+                                                    <input class="input" type="date" data-field="due_date">
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </template>
+
+                            <div class="section-header mb-0">
+                                <button type="button" class="btn btn-secondary" id="addTask">+ 업무 추가</button>
+                                <div class="cluster">
+                                    <button type="button" class="btn btn-secondary" id="taskReset" hidden>변경 취소</button>
+                                    <button class="btn btn-primary" type="submit">배정 저장</button>
+                                </div>
+                            </div>
+                        </form>
+                    {% endif %}
+                </section>
             {% endif %}
 
             {% if minutes.transcript %}
@@ -204,5 +333,279 @@
             });
         });
     }
+
+    /* ---------- AI 회의 정리 수정 ---------- */
+    // '저장' = 회의 정리만 저장, '저장 후 업무 재생성' = 저장한 정리를 기준으로 업무 목록을 새로 만든다
+    const summaryForm = document.getElementById('summaryForm');
+    let taskDirty = false;      // 업무 목록에 저장하지 않은 변경이 있는지
+    let leavingBySubmit = false;
+    if (summaryForm) {
+        const summaryView = document.getElementById('summaryView');
+        const summaryInput = document.getElementById('summaryInput');
+        const openButton = document.getElementById('summaryEditOpen');
+        const originalSummary = summaryInput.value;
+
+        function setSummaryEditing(editing) {
+            summaryForm.hidden = !editing;
+            summaryView.hidden = editing;
+            openButton.hidden = editing;
+            if (editing) {
+                summaryInput.focus();
+            } else {
+                summaryInput.value = originalSummary;
+                clearFormErrors(summaryForm);
+            }
+        }
+        openButton.addEventListener('click', () => setSummaryEditing(true));
+        document.getElementById('summaryEditCancel').addEventListener('click', () => {
+            if (summaryInput.value !== originalSummary && !window.confirm('고친 내용을 버리고 수정을 취소할까요?')) return;
+            setSummaryEditing(false);
+        });
+
+        summaryForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const submitter = e.submitter || summaryForm.querySelector('[data-regenerate="0"]');
+            const regenerate = submitter.dataset.regenerate === '1';
+            clearFormErrors(summaryForm);
+
+            if (!summaryInput.value.trim()) {
+                showFormErrors(summaryForm, { summary: '회의 정리 내용을 입력해 주세요.' });
+                return;
+            }
+            if (regenerate) {
+                let question = '고친 회의 정리를 기준으로 업무 목록을 새로 만들까요?\n지금 업무 목록과 담당자·마감일 배정 내용은 새 목록으로 바뀝니다.';
+                if (taskDirty) question += '\n(업무 목록에서 저장하지 않은 변경도 사라집니다)';
+                if (!window.confirm(question)) return;
+            } else if (taskDirty && !window.confirm('업무 목록에 저장하지 않은 변경이 있습니다.\n회의 정리를 저장하면 페이지가 새로고침되어 그 변경은 사라집니다. 계속할까요?')) {
+                return;
+            }
+
+            // 전송 중(특히 업무 재생성 중)에는 회의 정리 입력란과 버튼, 업무 목록 편집을 잠근다
+            const summaryBusy = document.getElementById('summaryBusy');
+            const taskFormButtons = taskForm ? taskForm.querySelectorAll('button') : [];
+            function lockSummary(locked) {
+                summaryInput.readOnly = locked;
+                summaryInput.setAttribute('aria-busy', String(locked));
+                summaryForm.querySelectorAll('button').forEach((b) => { b.disabled = locked; });
+                taskFormButtons.forEach((b) => { b.disabled = locked; });
+                summaryBusy.hidden = !(locked && regenerate);
+            }
+            lockSummary(true);
+            setSubmitting(submitter, true, regenerate ? '업무 목록 만드는 중...' : '저장 중...');
+
+            const data = new FormData();
+            data.append('csrfmiddlewaretoken', summaryForm.elements.csrfmiddlewaretoken.value);
+            data.append('summary', summaryInput.value.trim());
+            data.append('regenerate', regenerate ? '1' : '0');
+            const { ok, status, data: result } = await postForm(summaryForm.action, data);
+
+            if (ok || status === 401) {
+                leavingBySubmit = true;
+                const target = result.redirect_url || window.location.href;
+                window.location.href = target;
+                // 같은 주소 + #해시 로만 바뀌면 이동이 일어나지 않으므로 새로고침
+                if (target.split('#')[0] === window.location.href.split('#')[0]) window.location.reload();
+                return;
+            }
+            setSubmitting(submitter, false);
+            lockSummary(false);
+            if (result.errors && Object.keys(result.errors).length) {
+                showFormErrors(summaryForm, result.errors);
+            } else {
+                showFormAlert(summaryForm, result.message || '요청을 처리하지 못했습니다.');
+            }
+        });
+    }
+
+    /* ---------- 업무 목록: 행을 클릭해 바로 수정 (업무 배정) ---------- */
+    const taskForm = document.getElementById('taskForm');
+    if (taskForm) {
+        const taskRows = document.getElementById('taskRows');
+        const taskTableWrap = document.getElementById('taskTableWrap');
+        const taskEmpty = document.getElementById('taskEmpty');
+        const rowTemplate = document.getElementById('taskRowTemplate');
+        const resetButton = document.getElementById('taskReset');
+        let newRowSeq = 0;
+
+        const allRows = () => Array.from(taskRows.querySelectorAll('[data-task-row]'));
+        const editorOf = (row) => row.nextElementSibling;
+        const field = (row, name) => editorOf(row).querySelector('[data-field="' + name + '"]');
+
+        function markDirty() {
+            taskDirty = true;
+            resetButton.hidden = false;
+        }
+
+        function setOpen(row, open) {
+            editorOf(row).hidden = !open;
+            row.setAttribute('aria-expanded', String(open));
+            row.classList.toggle('is-open', open);
+        }
+
+        // 기존 값 기억 -> 바뀌었는지 비교해 '수정됨' 표시
+        allRows().forEach((row) => {
+            editorOf(row).querySelectorAll('[data-field]').forEach((f) => { f.dataset.initial = f.value; });
+        });
+
+        // 편집 패널의 값을 목록 행에 그대로 보여준다
+        function syncView(row) {
+            const content = field(row, 'content').value.trim();
+            const contentView = row.querySelector('[data-view="content"]');
+            if (content) contentView.textContent = content;
+            else contentView.innerHTML = '<span class="text-muted">(내용 없음)</span>';
+
+            const select = field(row, 'user_id');
+            const userView = row.querySelector('[data-view="user_id"]');
+            if (select.value) userView.textContent = select.selectedOptions[0].dataset.label;
+            else userView.innerHTML = '<span class="text-muted">미지정</span>';
+
+            const due = field(row, 'due_date').value;
+            row.querySelector('[data-view="due_date"]').textContent = due ? due.replaceAll('-', '.') : '-';
+
+            const changedBadge = row.querySelector('[data-changed-badge]');
+            if (changedBadge) {
+                const changed = Array.from(editorOf(row).querySelectorAll('[data-field]'))
+                    .some((f) => f.value !== f.dataset.initial);
+                changedBadge.hidden = !changed || row.dataset.deleted === 'true';
+            }
+        }
+
+        // 삭제 예정이 아닌 업무에 1, 2, 3... 번호를 다시 매긴다
+        function renumber() {
+            let no = 0;
+            const rows = allRows();
+            rows.forEach((row) => {
+                const deleted = row.dataset.deleted === 'true';
+                if (!deleted) no += 1;
+                editorOf(row).querySelector('[data-task-no]').textContent = deleted ? '업무' : '업무 ' + no;
+            });
+            taskTableWrap.hidden = rows.length === 0;
+            taskEmpty.hidden = no > 0;
+        }
+
+        // 행 클릭/Enter 로 편집 패널 열고 닫기
+        taskRows.addEventListener('click', (e) => {
+            const row = e.target.closest('[data-task-row]');
+            if (row) {
+                setOpen(row, editorOf(row).hidden);
+                if (!editorOf(row).hidden && row.dataset.deleted !== 'true') field(row, 'content').focus();
+                return;
+            }
+            const editor = e.target.closest('[data-task-editor]');
+            if (!editor) return;
+            const summaryRow = editor.previousElementSibling;
+
+            if (e.target.closest('[data-row-close]')) {
+                setOpen(summaryRow, false);
+                summaryRow.focus();
+                return;
+            }
+            const deleteButton = e.target.closest('[data-row-delete]');
+            if (!deleteButton) return;
+            // 기존 업무: '삭제 예정' 으로 표시하고(되돌리기 가능) 저장할 때 삭제. 새로 추가한 업무는 바로 지운다.
+            if (!summaryRow.dataset.taskId) {
+                editor.remove();
+                summaryRow.remove();
+            } else {
+                const deleted = summaryRow.dataset.deleted !== 'true';
+                summaryRow.dataset.deleted = String(deleted);
+                summaryRow.classList.toggle('is-deleted', deleted);
+                summaryRow.querySelector('[data-deleted-badge]').hidden = !deleted;
+                deleteButton.textContent = deleted ? '되돌리기' : '삭제';
+                editor.querySelectorAll('[data-field]').forEach((f) => { f.disabled = deleted; });
+                syncView(summaryRow);
+                if (deleted) setOpen(summaryRow, false);
+            }
+            markDirty();
+            renumber();
+        });
+        taskRows.addEventListener('keydown', (e) => {
+            const row = e.target.closest('[data-task-row]');
+            if (!row || e.target !== row || (e.key !== 'Enter' && e.key !== ' ')) return;
+            e.preventDefault();
+            row.click();
+        });
+        taskRows.addEventListener('input', (e) => {
+            const editor = e.target.closest('[data-task-editor]');
+            if (!editor) return;
+            syncView(editor.previousElementSibling);
+            markDirty();
+        });
+
+        document.getElementById('addTask').addEventListener('click', () => {
+            const fragment = rowTemplate.content.cloneNode(true);
+            const [row, editor] = fragment.querySelectorAll('tr');
+            newRowSeq += 1;
+            editor.querySelectorAll('[data-field]').forEach((f) => {
+                f.id = 'new-task-' + f.dataset.field + '-' + newRowSeq;
+                editor.querySelector('[data-for="' + f.dataset.field + '"]').htmlFor = f.id;
+            });
+            taskRows.appendChild(fragment);
+            row.classList.add('is-open');
+            markDirty();
+            renumber();
+            field(row, 'content').focus();
+        });
+
+        resetButton.addEventListener('click', () => {
+            if (window.confirm('저장하지 않은 업무 변경을 모두 취소할까요?')) {
+                leavingBySubmit = true;
+                window.location.reload();
+            }
+        });
+
+        function collectTasks() {
+            return allRows().map((row) => ({
+                id: row.dataset.taskId ? Number(row.dataset.taskId) : null,
+                content: field(row, 'content').value.trim(),
+                user_id: Number(field(row, 'user_id').value) || null,
+                due_date: field(row, 'due_date').value,
+                deleted: row.dataset.deleted === 'true',
+            }));
+        }
+
+        function validateTaskForm() {
+            const rows = allRows();
+            const tasks = collectTasks();
+            for (let i = 0; i < tasks.length; i += 1) {
+                if (!tasks[i].deleted && !tasks[i].content) {
+                    setOpen(rows[i], true);
+                    showFormAlert(taskForm, editorOf(rows[i]).querySelector('[data-task-no]').textContent + '의 내용을 입력해 주세요.');
+                    field(rows[i], 'content').focus();
+                    return { _form: 'invalid' };  // submitForm 이 전송을 멈추도록 (표시할 필드는 없음)
+                }
+            }
+            return {};
+        }
+
+        taskForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            leavingBySubmit = true;
+            submitForm(taskForm, {
+                url: taskForm.action,
+                validate: (form) => {
+                    const errors = validateTaskForm(form);
+                    if (Object.keys(errors).length) leavingBySubmit = false;
+                    return errors;
+                },
+                busyText: '저장 중...',
+                buildData: (form) => {
+                    const data = new FormData();
+                    data.append('csrfmiddlewaretoken', form.elements.csrfmiddlewaretoken.value);
+                    data.append('tasks', JSON.stringify(collectTasks()));
+                    return data;
+                },
+                onFail: () => { leavingBySubmit = false; },
+            });
+        });
+    }
+
+    // 저장하지 않은 업무 변경이 있으면 페이지를 떠나기 전에 확인
+    window.addEventListener('beforeunload', (e) => {
+        if (taskDirty && !leavingBySubmit) {
+            e.preventDefault();
+            e.returnValue = '';
+        }
+    });
 </script>
 {% endblock %}
