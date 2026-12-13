@@ -1,0 +1,39 @@
+{# 업무 보드 (view=board). task_list.html 에서 include, 검색·상태 변경 후 이 부분만 다시 받아온다. #}
+{# 카드를 다른 칸으로 끌어 놓으면 task_status_action 으로 저장 (키보드 사용자는 카드의 상태 메뉴) #}
+<div class="board">
+    {% for column in columns %}
+        <section class="board-column" data-board-column="{{ column.state }}" aria-labelledby="board-col-{{ column.state }}">
+            <header class="board-column-header">
+                <span class="board-state-dot is-{{ column.state|lower }}" aria-hidden="true"></span>
+                <h2 class="board-column-title" id="board-col-{{ column.state }}">{{ column.label }}</h2>
+                <span class="badge badge-neutral">{{ column.tasks|length }}</span>
+            </header>
+            {% if column.state == 'D' %}<p class="board-column-note">최근 {{ board_done_days }}일 안에 완료한 업무</p>{% endif %}
+
+            <ul class="board-list" data-board-list>
+                {% for task in column.tasks %}
+                    {% with minutes=task.minutes project=task.minutes.project %}
+                        <li class="board-card{% if task.is_overdue %} is-overdue{% endif %}{% if task.state == 'D' %} is-done{% endif %}"
+                            draggable="true" data-board-card data-task-id="{{ task.id }}" data-state="{{ task.state }}"
+                            data-status-url="{% url 'task_status_action' task.id %}">
+                            <a class="board-card-title" href="{% url 'minutes_detail' project.id minutes.id %}#taskSection" draggable="false" title="{{ task.content }}">{{ task.content }}</a>
+                            <p class="board-card-desc">{{ project.title }} · {{ minutes.title }}</p>
+                            <div class="board-card-footer">
+                                <span class="badge {{ task.due_badge }}">{% if task.due_date and task.state != 'D' %}{{ task.due_date|date:"m.d" }} · {% endif %}{{ task.due_label }}</span>
+                                <label class="visually-hidden" for="task-status-{{ task.id }}">'{{ task.content|truncatechars:30 }}' 상태</label>
+                                <select class="select board-card-status" id="task-status-{{ task.id }}"
+                                        data-task-status="{% url 'task_status_action' task.id %}" data-current="{{ task.state }}">
+                                    {% for value, label in state_labels.items %}
+                                        <option value="{{ value }}" {% if value == task.state %}selected{% endif %}>{{ label }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                        </li>
+                    {% endwith %}
+                {% empty %}
+                    <li class="board-empty">{% if q %}검색 결과가 없습니다{% else %}여기로 업무를 끌어 놓으세요{% endif %}</li>
+                {% endfor %}
+            </ul>
+        </section>
+    {% endfor %}
+</div>

@@ -11,7 +11,8 @@ from django.views.decorators.http import require_POST
 
 from base.ai.claude import AnalysisError
 from base.ai.pipeline import format_summary, parse_due_date, regenerate_tasks, start_minutes_analysis
-from base.models import Minutes, MinutesFile, Task, UserProject
+from base.models import Minutes, MinutesFile, Notification, Task, UserProject
+from ..notifications import notify_task_assignments
 from ..task_mail import send_task_assignment_mails_later
 from .common import json_error, json_success, login_required_json, login_required_page
 from .files import (
@@ -419,6 +420,8 @@ def minutes_tasks_save_action(request, project_id, minutes_id):
     user = request.user
     now = timezone.now()
     pending_task_ids = []
+    notice_changes = []  # 사이트 안 알림: [(task_id, ASSIGN|CHANGE)]
+    unchanged_unsent = []  # 바뀐 건 없지만 아직 메일을 못 받은 업무 (알림은 아직 없을 때만)
 
     with transaction.atomic():
         existing_tasks = {
@@ -454,6 +457,7 @@ def minutes_tasks_save_action(request, project_id, minutes_id):
 
                 if task.user_id:
                     pending_task_ids.append(task.id)
+                    notice_changes.append((task.id, Notification.KIND_ASSIGN))
 
             else:
                 old_task = existing_tasks[row['id']]
@@ -481,6 +485,20 @@ def minutes_tasks_save_action(request, project_id, minutes_id):
                     changed or old_task.send_flag != 'Y'
                 ):
                     pending_task_ids.append(row['id'])
+                    if old_task.user_id != row['user_id']:
+                        notice_changes.append((row['id'], Notification.KIND_ASSIGN))  # 담당자가 새로 정해짐
+                    elif changed:
+                        notice_changes.append((row['id'], Notification.KIND_CHANGE))  # 같은 담당자, 내용·마감일 변경
+                    else:
+                        unchanged_unsent.append(row['id'])  # AI 가 정한 담당자를 그대로 확정 등
+
+        # 이미 배정 알림을 받은 업무는 다시 알리지 않는다 (메일만 재시도되는 경우)
+        if unchanged_unsent:
+            notified = set(Notification.objects.filter(
+                task_id__in=unchanged_unsent, kind=Notification.KIND_ASSIGN,
+            ).values_list('task_id', flat=True))
+            notice_changes += [(tid, Notification.KIND_ASSIGN) for tid in unchanged_unsent if tid not in notified]
+        notify_task_assignments(notice_changes)
 
         # 커밋 뒤 백그라운드에서 담당자별로 묶어 메일 발송 (저장 응답을 기다리게 하지 않는다)
         send_task_assignment_mails_later(pending_task_ids, request.build_absolute_uri(reverse('task_list')))

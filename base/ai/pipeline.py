@@ -16,9 +16,10 @@ import threading
 
 from django.conf import settings
 from django.db import close_old_connections, connection, transaction
+from django.urls import reverse
 from django.utils import timezone
 
-from base.models import Minutes, MinutesFile, ProjectFile, Task, UserProject
+from base.models import Minutes, MinutesFile, Notification, ProjectFile, Task, UserProject
 from .claude import AnalysisError, analyze_minutes, extract_tasks
 from .clova import SpeechError, transcribe
 from .documents import collect_documents
@@ -28,6 +29,7 @@ logger = logging.getLogger(__name__)
 DOC_TYPE_DOCUMENT = '0'
 DOC_TYPE_AUDIO = '1'
 WEEKDAYS = '월화수목금토일'
+PREVIOUS_TASKS_LIMIT = 40  # 지난 회의 미완료 업무를 프롬프트에 넣는 최대 개수
 
 
 def start_minutes_analysis(minutes):
@@ -95,6 +97,46 @@ def _project_members(minutes):
         {'id': up.user_id, 'name': up.user.name, 'username': up.user.username}
         for up in UserProject.objects.filter(project=minutes.project, use_flag='Y').select_related('user')
     ]
+
+
+def _previous_open_tasks(minutes):
+    """
+    같은 프로젝트의 이전 회의(이 회의보다 먼저 만든 회의록)에서 나온, 아직 끝나지 않은 업무.
+    새 회의 정리의 【지난 업무 점검】 구역을 만드는 데 쓴다. 마감일 빠른 순 (기한 없는 업무는 뒤)
+    """
+    tasks = (Task.objects
+             .filter(minutes__project=minutes.project, minutes__use_flag='Y',
+                     minutes__created_at__lt=minutes.created_at,
+                     use_flag='Y', complete_flag='N')
+             .select_related('user', 'minutes')
+             .order_by('minutes__created_at', 'id'))
+    rows = []
+    for t in tasks:
+        due = timezone.localtime(t.due_at).date() if t.due_at else None
+        rows.append({
+            'content': (t.content or '').strip(),
+            'assignee': (t.user.name or t.user.username) if t.user else '',
+            'due_date': f'{due:%Y-%m-%d}' if due else '',
+            'meeting': f'{timezone.localtime(t.minutes.created_at):%Y-%m-%d} {t.minutes.title}',
+            '_sort': (due is None, due or datetime.date.max),
+        })
+    rows.sort(key=lambda r: r['_sort'])
+    for r in rows:
+        r.pop('_sort')
+    return rows[:PREVIOUS_TASKS_LIMIT]
+
+
+def _notify_author(minutes, message):
+    """분석이 끝나면(완료/실패) 회의록 작성자에게 사이트 안 알림"""
+    if not minutes.created_by_id:
+        return
+    try:
+        Notification.objects.create(
+            user_id=minutes.created_by_id, kind=Notification.KIND_AI, message=message[:500],
+            link=reverse('minutes_detail', args=[minutes.project_id, minutes.id]),
+        )
+    except Exception:
+        logger.exception('AI 분석 알림 생성 실패 (minutes_id=%s)', minutes.id)
 
 
 def _meeting_date(minutes):
@@ -193,21 +235,26 @@ def run_minutes_analysis(minutes_id):
             memo=minutes.content,
             transcript=transcript,
             documents=documents,
+            previous_tasks=_previous_open_tasks(minutes),
         )
     except (SpeechError, AnalysisError) as e:
         _set_status(minutes, 'F', str(e))
+        _notify_author(minutes, f"'{minutes.title}' 회의록 분석에 실패했습니다. 상세 화면에서 다시 분석해 주세요.")
         return
     except Exception:
         logger.exception('회의록 AI 분석 실패 (minutes_id=%s)', minutes_id)
         _set_status(minutes, 'F', '분석 중 알 수 없는 오류가 발생했습니다.')
+        _notify_author(minutes, f"'{minutes.title}' 회의록 분석에 실패했습니다. 상세 화면에서 다시 분석해 주세요.")
         return
 
     with transaction.atomic():
         # 다시 분석하면 이전에 만든 업무는 숨기고 새 결과로 교체
-        _replace_tasks(minutes, analysis.tasks, members, minutes.created_by)
+        task_count = _replace_tasks(minutes, analysis.tasks, members, minutes.created_by)
 
         minutes.summary = format_summary(analysis.summary)
         minutes.ai_status = 'D'
         # 완료 시에는 참고하지 못한 문서를 안내 문구로 남긴다
         minutes.ai_message = ('참고하지 못한 문서: ' + ', '.join(skipped))[:1000] if skipped else None
         minutes.save(update_fields=['summary', 'ai_status', 'ai_message'])
+
+    _notify_author(minutes, f"'{minutes.title}' 회의록 정리가 끝났습니다. 업무 {task_count}건을 확인하고 배정해 주세요.")

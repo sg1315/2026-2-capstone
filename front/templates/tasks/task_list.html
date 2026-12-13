@@ -1,6 +1,6 @@
 {% extends 'layouts/workspace.html' %}
 
-{# 업무 관리: 로그인한 사용자에게 배정된 업무 (회의록 분석 -> 업무 배정으로 만들어진 Task) #}
+{# 업무 관리: 로그인한 사용자에게 배정된 업무. 보기: 목록(list) / 보드(board) / 캘린더(calendar) #}
 
 {% block title %}업무 관리{% endblock %}
 
@@ -12,9 +12,21 @@
             <h1 class="page-title">업무 관리</h1>
             <p class="page-description">회의록에서 나에게 배정된 업무와 마감 기한을 확인하세요.</p>
         </div>
+        {# 보기 전환: 검색어는 그대로 들고 간다 #}
+        <nav class="view-switch" aria-label="보기 방식">
+            <a class="view-switch-item{% if view == 'list' %} is-active{% endif %}" href="?view=list{% if q %}&q={{ q|urlencode }}{% endif %}" {% if view == 'list' %}aria-current="page"{% endif %}>
+                <span aria-hidden="true">☰</span> 목록
+            </a>
+            <a class="view-switch-item{% if view == 'board' %} is-active{% endif %}" href="?view=board{% if q %}&q={{ q|urlencode }}{% endif %}" {% if view == 'board' %}aria-current="page"{% endif %}>
+                <span aria-hidden="true">▥</span> 보드
+            </a>
+            <a class="view-switch-item{% if view == 'calendar' %} is-active{% endif %}" href="?view=calendar{% if q %}&q={{ q|urlencode }}{% endif %}" {% if view == 'calendar' %}aria-current="page"{% endif %}>
+                <span aria-hidden="true">▦</span> 캘린더
+            </a>
+        </nav>
     </header>
 
-    {# 마감 임박 알림: 완료 체크 후 서버가 다시 그려준 HTML 로 교체된다 #}
+    {# 마감 임박 알림: 상태를 바꾸면 서버가 다시 그려준 HTML 로 교체된다 #}
     <div id="taskAlert">{% include 'tasks/_task_alert.html' %}</div>
 
     <section class="grid grid-3 mb-4" aria-label="업무 요약">
@@ -40,17 +52,27 @@
     </section>
 
     {# data-list-root: common.js 가 검색 입력/탭 클릭 시 [data-list-results] 영역만 새로 받아온다 #}
-    <section class="card" data-list-root id="taskListRoot">
+    <section class="card" data-list-root id="taskListRoot" data-view="{{ view }}">
         <div class="list-toolbar">
-            <nav class="tabs" role="tablist" aria-label="업무 구분">
-                <a class="tab{% if tab == 'open' %} is-active{% endif %}" href="?tab=open" role="tab"
-                   data-list-tab="open" aria-selected="{% if tab == 'open' %}true{% else %}false{% endif %}">진행 중</a>
-                <a class="tab{% if tab == 'done' %} is-active{% endif %}" href="?tab=done" role="tab"
-                   data-list-tab="done" aria-selected="{% if tab == 'done' %}true{% else %}false{% endif %}">완료</a>
-            </nav>
+            {% if view == 'list' %}
+                <nav class="tabs" role="tablist" aria-label="업무 구분">
+                    <a class="tab{% if tab == 'open' %} is-active{% endif %}" href="?view=list&tab=open" role="tab"
+                       data-list-tab="open" aria-selected="{% if tab == 'open' %}true{% else %}false{% endif %}">진행 중</a>
+                    <a class="tab{% if tab == 'done' %} is-active{% endif %}" href="?view=list&tab=done" role="tab"
+                       data-list-tab="done" aria-selected="{% if tab == 'done' %}true{% else %}false{% endif %}">완료</a>
+                </nav>
+            {% elif view == 'board' %}
+                <p class="toolbar-hint">카드를 '완료' 칸으로 끌어 놓으면 완료되고, '진행 중' 칸으로 끌어 오면 되돌아갑니다. 카드의 상태 메뉴로도 바꿀 수 있습니다.</p>
+            {% else %}
+                <a class="btn btn-secondary btn-sm" href="{% url 'task_calendar_ics' %}" download>
+                    <span aria-hidden="true">⤓</span> 캘린더로 내보내기 (.ics)
+                </a>
+            {% endif %}
 
             <form class="search-field" method="GET" role="search" data-list-search>
-                <input type="hidden" name="tab" value="{{ tab }}">
+                <input type="hidden" name="view" value="{{ view }}">
+                {% if view == 'list' %}<input type="hidden" name="tab" value="{{ tab }}">{% endif %}
+                {% if view == 'calendar' %}<input type="hidden" name="month" value="{{ month }}" data-month-input>{% endif %}
                 <span class="search-icon" aria-hidden="true">⌕</span>
                 <input type="search" name="q" value="{{ q }}" placeholder="업무, 프로젝트, 회의록 또는 #해시태그"
                        aria-label="업무 검색" autocomplete="off">
@@ -58,7 +80,7 @@
         </div>
 
         <div data-list-results aria-live="polite">
-            {% include 'tasks/_task_items.html' %}
+            {% include partial %}
         </div>
     </section>
 
@@ -66,34 +88,16 @@
 
 {% block script %}
 <script>
-    /* 완료 체크: 서버에 저장 -> 요약 숫자·마감 알림 갱신 -> 목록 다시 받기(체크한 업무가 현재 탭에서 빠짐) */
     const taskListRoot = document.getElementById('taskListRoot');
+    const searchForm = taskListRoot.querySelector('[data-list-search]');
 
     function refreshTaskList() {
-        // initLiveList(common.js) 가 검색 폼 submit 을 받아 현재 탭/검색어로 목록을 다시 불러온다
-        taskListRoot.querySelector('[data-list-search]').requestSubmit();
+        // initLiveList(common.js) 가 검색 폼 submit 을 받아 현재 보기/탭/검색어로 결과를 다시 불러온다
+        searchForm.requestSubmit();
     }
 
-    taskListRoot.addEventListener('change', async (e) => {
-        const checkbox = e.target.closest('[data-task-complete]');
-        if (!checkbox) return;
-
-        checkbox.disabled = true;
-        const data = new FormData();
-        data.append('complete', checkbox.checked ? 'Y' : 'N');
-        const { ok, status, data: result } = await postForm(checkbox.dataset.taskComplete, data);
-
-        if (status === 401) {
-            window.location.href = result.redirect_url || window.location.href;
-            return;
-        }
-        if (!ok) {
-            checkbox.checked = !checkbox.checked;  // 실패하면 원래대로
-            checkbox.disabled = false;
-            alert(result.message || '업무 상태를 바꾸지 못했습니다.');
-            return;
-        }
-
+    /** 상태를 바꾼 뒤 요약 숫자·마감 알림·사이드바 숫자 갱신 */
+    function applyStats(result) {
         document.querySelector('[data-stat="open"]').textContent = result.stats.open + '건';
         document.querySelector('[data-stat="done"]').textContent = result.stats.done + '건';
         const urgent = document.querySelector('[data-stat="urgent"]');
@@ -103,7 +107,105 @@
         document.querySelectorAll('[data-sidebar-task-count]').forEach((el) => {
             el.textContent = String(result.stats.open).padStart(2, '0');
         });
+    }
+
+    /** 상태 변경 요청 공통. 성공하면 true */
+    async function postState(url, fields) {
+        const data = new FormData();
+        Object.entries(fields).forEach(([k, v]) => data.append(k, v));
+        const { ok, status, data: result } = await postForm(url, data);
+        if (status === 401) {
+            window.location.href = result.redirect_url || window.location.href;
+            return false;
+        }
+        if (!ok) {
+            alert(result.message || '업무 상태를 바꾸지 못했습니다.');
+            return false;
+        }
+        applyStats(result);
+        return true;
+    }
+
+    /* ---------- 목록: 완료 체크 -> 저장 -> 목록 다시 받기(체크한 업무가 현재 탭에서 빠짐) ---------- */
+    /* ---------- 보드: 카드의 상태 선택 메뉴 ---------- */
+    taskListRoot.addEventListener('change', async (e) => {
+        const checkbox = e.target.closest('[data-task-complete]');
+        if (checkbox) {
+            checkbox.disabled = true;
+            const saved = await postState(checkbox.dataset.taskComplete, { complete: checkbox.checked ? 'Y' : 'N' });
+            if (!saved) {
+                checkbox.checked = !checkbox.checked;  // 실패하면 원래대로
+                checkbox.disabled = false;
+                return;
+            }
+            refreshTaskList();
+            return;
+        }
+        const select = e.target.closest('[data-task-status]');
+        if (select) {
+            select.disabled = true;
+            if (await postState(select.dataset.taskStatus, { status: select.value })) refreshTaskList();
+            else { select.value = select.dataset.current; select.disabled = false; }
+        }
+    });
+
+    /* ---------- 보드: 카드 끌어다 놓기 (HTML5 drag & drop) ---------- */
+    let draggedCard = null;
+    taskListRoot.addEventListener('dragstart', (e) => {
+        const card = e.target.closest('[data-board-card]');
+        if (!card) return;
+        draggedCard = card;
+        card.classList.add('is-dragging');
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', card.dataset.taskId);
+    });
+    taskListRoot.addEventListener('dragend', () => {
+        if (draggedCard) draggedCard.classList.remove('is-dragging');
+        draggedCard = null;
+        taskListRoot.querySelectorAll('.board-column.is-dropzone').forEach((c) => c.classList.remove('is-dropzone'));
+    });
+    taskListRoot.addEventListener('dragover', (e) => {
+        const column = e.target.closest('[data-board-column]');
+        if (!column || !draggedCard) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        taskListRoot.querySelectorAll('.board-column.is-dropzone').forEach((c) => {
+            if (c !== column) c.classList.remove('is-dropzone');
+        });
+        column.classList.add('is-dropzone');
+    });
+    taskListRoot.addEventListener('drop', async (e) => {
+        const column = e.target.closest('[data-board-column]');
+        if (!column || !draggedCard) return;
+        e.preventDefault();
+        column.classList.remove('is-dropzone');
+        const card = draggedCard;
+        if (card.dataset.state === column.dataset.boardColumn) return;  // 같은 칸이면 그대로
+
+        // 바로 옮겨 보여주고(낙관적 갱신), 저장에 실패하면 결과를 다시 받아 원래대로
+        column.querySelector('[data-board-list]').prepend(card);
+        card.classList.add('is-saving');
+        const saved = await postState(card.dataset.statusUrl, { status: column.dataset.boardColumn });
         refreshTaskList();
+        if (!saved) card.classList.remove('is-saving');
+    });
+
+    /* ---------- 캘린더: 이전/다음 달 이동, '+N건 더' 펼치기 ---------- */
+    taskListRoot.addEventListener('click', (e) => {
+        const monthLink = e.target.closest('[data-month]');
+        if (monthLink) {
+            e.preventDefault();
+            searchForm.querySelector('[data-month-input]').value = monthLink.dataset.month;
+            refreshTaskList();
+            return;
+        }
+        const more = e.target.closest('[data-day-more]');
+        if (more) {
+            const cell = more.closest('.calendar-day');
+            const expanded = cell.classList.toggle('is-expanded');
+            more.textContent = expanded ? '접기' : more.dataset.label;
+            more.setAttribute('aria-expanded', String(expanded));
+        }
     });
 </script>
 {% endblock %}

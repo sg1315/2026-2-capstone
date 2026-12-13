@@ -8,12 +8,12 @@ AI를 기반으로 자동화된 회의록과 업무리스트 생성을 지원하
 MODI 는 회의 녹음 파일만 올리면 다음 과정을 자동으로 처리합니다.
 
 1. **음성 → 텍스트**: Naver CLOVA Speech 로 화자를 구분해 회의 음성을 텍스트로 변환
-2. **회의 정리**: Claude 가 변환 원문, 작성자 메모, 프로젝트 계획서·회의 자료를 함께 읽고 회의 개요 / 주요 논의 / 결정 사항 / 추후 논의로 정리
+2. **회의 정리**: Claude 가 변환 원문, 작성자 메모, 프로젝트 계획서·회의 자료, 지난 회의의 미완료 업무를 함께 읽고 회의 개요 / 지난 업무 점검 / 주요 논의 / 결정 사항 / 추후 논의로 정리
 3. **업무 추출**: 회의에서 누군가 맡기로 한 일을 업무 목록(내용, 담당자, 마감일)으로 추출
-4. **검토 · 배정**: 사람이 AI 정리와 업무를 확인·수정하고 프로젝트 참여자에게 배정하면 담당자에게 이메일 발송
-5. **업무 관리**: 각자 자신에게 배정된 업무를 마감일 순으로 보고 완료 처리
+4. **검토 · 배정**: 사람이 AI 정리와 업무를 확인·수정하고 프로젝트 참여자에게 배정하면 담당자에게 알림 메일 발송 (담당자별로 한 통에 묶음)
+5. **업무 관리**: 각자 자신에게 배정된 업무를 목록 · 보드(진행 중 / 완료) · 캘린더로 보고 완료 처리하며, 마감이 다가오면 매일 리마인더 메일과 사이트 알림을 받음
 
-- 개발 기간: 2026-09-03 ~ 2026-00-00
+- 개발 기간: 2026-09-03 ~ 2026-12-12
 - 서비스 링크: (배포 시 추가)
 
 ## 기술 스택
@@ -44,7 +44,7 @@ MODI 는 회의 녹음 파일만 올리면 다음 과정을 자동으로 처리�
 | AI | Claude API (`anthropic`) | 회의 정리 + 업무 추출 (structured outputs) |
 | AI | Naver CLOVA Speech (`requests`) | 회의 음성 → 텍스트 변환 (화자 구분) |
 | 문서 파싱 | `python-docx`, `python-pptx`, `openpyxl`, `pypdf` | 계획서·회의 자료(docx/pptx/xlsx/pdf/hwpx 등)에서 텍스트 추출 |
-| 메일 | Gmail SMTP | 업무 배정 알림 메일 발송 |
+| 메일 | Gmail SMTP (`django.core.mail`) | 업무 배정 알림, 마감 리마인더, 아이디 찾기 인증번호, 임시 비밀번호 메일 발송 |
 
 ## 전체 아키텍처
 
@@ -57,13 +57,16 @@ flowchart LR
     subgraph Server["Django 서버"]
         direction TB
         Views["front/views<br/>화면 · Action(JSON) 뷰"]
-        Models["base/models<br/>User · Project · Minutes · Task"]
+        Models["base/models<br/>User · Project · Minutes · Task · Notification"]
         AI["base/ai<br/>pipeline · clova · claude · documents · prompts"]
         Thread["백그라운드 스레드<br/>(회의록 분석)"]
+        Mail["front/task_mail.py<br/>백그라운드 스레드<br/>(업무 배정 메일)"]
+        Reminder["front/task_reminders.py<br/>매일 1회 (runserver 자동 / 명령어)<br/>(마감 리마인더)"]
         Views --> Models
         Views -- "분석 시작" --> Thread
         Thread --> AI
         Views -- "업무 재생성" --> AI
+        Views -- "배정 저장" --> Mail
         AI --> Models
     end
 
@@ -77,12 +80,18 @@ flowchart LR
     Models --> DB
     Views --> Media
     AI -- "음성 파일" --> Clova
-    AI -- "원문 + 메모 + 참고 문서" --> Claude
-    Views -- "업무 배정 메일" --> SMTP
+    AI -- "원문 + 메모 + 참고 문서 + 지난 미완료 업무" --> Claude
+    Mail -- "업무 배정 메일" --> SMTP
+    Reminder -- "마감 리마인더" --> SMTP
+    Reminder --> Models
+    Views -- "인증번호 · 임시 비밀번호" --> SMTP
 ```
 
 - **화면 / Action 분리**: 화면 뷰는 HTML 을 렌더링하고, 저장·삭제 같은 `...Action` 뷰는 JSON(`{message, redirect_url}` / `{message, errors}`)으로 응답합니다. `common.js` 의 `submitForm` 이 이를 받아 오류 표시나 페이지 이동을 처리합니다.
 - **비동기 분석**: 음성 변환과 AI 정리는 수 분이 걸릴 수 있어 요청을 붙잡지 않도록 트랜잭션 커밋 후 백그라운드 스레드에서 실행하고, 진행 상태는 `Minutes.ai_status` 로 관리합니다.
+- **비동기 메일**: 업무 배정 메일도 저장 응답을 기다리게 하지 않도록 커밋 후 백그라운드 스레드에서 보냅니다. SMTP 연결 한 번으로 담당자별 메일을 보내고, 발송에 성공한 업무만 `Task.send_flag='Y'` 로 표시합니다.
+- **공통 화면 값**: `front/context_processors.py` 가 모든 화면에 홈 링크, 사이드바 숫자(참여 프로젝트 수 · 진행 중인 내 업무 수), 최근 프로젝트 목록, 읽지 않은 알림 수를 넣어 줍니다.
+- **사이트 안 알림**: 업무 배정 · 변경, 마감 리마인더, AI 분석 완료 · 실패를 `Notification` 에 남기고 헤더 종 아이콘에서 보여줍니다. 읽지 않은 수는 60초마다 확인합니다.
 - **권한**: 모든 화면은 로그인한 사용자가 참여 중인 프로젝트의 데이터만 조회합니다. 회의록 수정·삭제·업무 배정은 회의록 작성자 또는 프로젝트 생성자만 할 수 있습니다. 업로드 파일은 `/media/` 를 직접 공개하지 않고 권한을 확인한 뒤 내려줍니다.
 - **중복 로그인 방지**: `DuplicationLoginMiddleware` 가 다른 기기에서 로그인하면 기존 세션을 로그아웃시킵니다.
 
@@ -92,17 +101,22 @@ flowchart LR
 2026-2-capstone/
 ├── config/                 # Django 설정 (settings.py, urls.py, local_settings.py ← 직접 생성, 저장소에 올리지 않음)
 ├── base/                   # 도메인 계층
-│   ├── models/             #   user / project / minutes / task 모델
+│   ├── models/             #   user / project / minutes / task / notification 모델
 │   ├── ai/                 #   AI 분석 파이프라인
 │   │   ├── pipeline.py     #     분석 흐름 제어 (상태 관리, 업무 생성/교체)
 │   │   ├── clova.py        #     CLOVA Speech 음성 인식
 │   │   ├── claude.py       #     Claude API 호출 (Pydantic 스키마로 출력 형식 고정)
-│   │   ├── prompts.py      #     회의 정리 / 업무 재생성 프롬프트
+│   │   ├── prompts.py      #     회의 정리(지난 업무 점검 포함) / 업무 재생성 프롬프트
 │   │   └── documents.py    #     첨부 문서 텍스트 추출
 │   └── middleware/         #   중복 로그인 방지
 ├── front/                  # 화면 계층
-│   ├── views/              #   user / project / minutes / task / main 뷰
-│   ├── templates/          #   Django 템플릿
+│   ├── views/              #   user / project / minutes / task / notification / main 뷰
+│   ├── templates/          #   Django 템플릿 (layouts / includes(header·sidebar·footer) / 화면별)
+│   ├── context_processors.py #   모든 화면 공통 값 (사이드바 숫자, 최근 프로젝트, 읽지 않은 알림 수)
+│   ├── task_mail.py        #   업무 배정 알림 메일 (SMTP, 백그라운드 발송)
+│   ├── task_reminders.py   #   마감 리마인더 (메일 + 사이트 알림, 하루 한 번)
+│   ├── notifications.py    #   사이트 안 알림 생성 · 조회
+│   ├── management/commands/send_task_reminders.py  # 마감 리마인더 수동 실행 명령어
 │   └── urls.py
 ├── static/                 # css, js, 이미지, 소개 영상
 ├── media/                  # 업로드 파일 (git 제외)
@@ -121,9 +135,21 @@ erDiagram
     Minutes ||--o{ MinutesFile : "음성 · 회의 자료"
     Minutes ||--o{ Task : "업무"
     User ||--o{ Task : "담당"
+    User ||--o{ Notification : "알림"
+    Task |o--o{ Notification : "관련 업무"
 ```
 
 삭제는 실제로 지우지 않고 `use_flag='N'` 으로 숨김 처리합니다.
+
+- **업무 상태**: `Task.complete_flag` 하나로 진행 중(`N`) / 완료(`Y`)를 나타냅니다. 목록의 체크박스, 보드의 칸 이동이 모두 이 값을 바꿉니다.
+- **알림 종류** (`Notification.kind`)
+
+| 값 | 의미 | 받는 사람 |
+| --- | --- | --- |
+| `ASSIGN` | 새 업무 배정 | 담당자 |
+| `CHANGE` | 배정된 업무의 내용 · 마감일 변경 | 담당자 |
+| `DUE` | 마감 리마인더 (하루 한 번, 묶음) | 담당자 |
+| `AI` | 회의록 AI 분석 완료 · 실패 | 회의록 작성자 |
 
 ## 전체 프로세스
 
@@ -140,8 +166,9 @@ flowchart TD
     F -- "저장" --> E
     F -- "저장 후 업무 재생성" --> G["고친 정리 기준으로<br/>업무 목록 다시 추출"] --> E
     E --> H["업무 행 클릭 → 내용 · 담당자 · 마감일 수정<br/>업무 추가 / 삭제 → '배정 저장'"]
-    H --> I["담당자에게 업무 배정 메일 발송"]
-    I --> J["업무 관리 (내 업무)<br/>진행 중 / 완료 · 마감 임박 알림 · 완료 체크"]
+    H --> I["담당자에게 업무 배정 메일 발송<br/>(담당자별 1통 · 백그라운드)"]
+    I --> J["업무 관리 (내 업무)<br/>목록 · 보드(끌어서 완료 처리) · 캘린더(.ics 내보내기)"]
+    J --> K["매일 마감 리마인더<br/>(지연 · 오늘 · 내일 마감, 메일 + 알림)"]
 ```
 
 ### AI 분석 파이프라인
@@ -164,15 +191,21 @@ sequenceDiagram
     S-->>T: "[00:12] A: ..." 형식의 원문
     T->>DB: transcript 저장
     T->>T: 계획서 · 회의 자료에서 텍스트 추출 (documents.py)
-    T->>C: 원문 + 메모 + 참고 문서 + 참여자 목록 + 회의 날짜
+    T->>DB: 같은 프로젝트 이전 회의의 미완료 업무 조회
+    T->>C: 원문 + 메모 + 참고 문서 + 지난 미완료 업무 + 참여자 목록 + 회의 날짜
     C-->>T: { summary, tasks[content, assignee_id, assignee_hint, due_date] }
     T->>DB: 기존 업무 숨김 → 새 업무 생성 · summary 저장 · ai_status = D(완료)
+    T->>DB: 작성자에게 분석 완료 알림
     U->>V: 상세 화면에서 결과 확인
 ```
 
+- 같은 프로젝트의 이전 회의에서 나온 **미완료 업무**를 함께 넘겨, 정리에 【지난 업무 점검】 구역(완료 보고 / 진행 중 / 지연 · 마감일 변경 / 언급되지 않은 업무)을 만듭니다. 지난 업무는 새 업무로 중복해서 만들지 않습니다.
+- 분석이 끝나거나 실패하면 회의록 작성자에게 사이트 알림을 보냅니다.
+- 회의 정리는 정확도를 위해 effort `high` 로 실행합니다. 출력 한도(`max_tokens`)에는 Claude 의 thinking 도 포함되므로 긴 회의를 고려해 32,000 토큰으로 잡았고, 그래도 응답이 중간에 끊기면 "AI 응답이 중간에 끊겨 해석하지 못했습니다" 로 실패 처리합니다.
 - 담당자는 참여자 목록에 있고 대화에서 근거가 분명할 때만 지정되며, 불확실하면 `미지정` + `(담당 추정: 화자 B)` 형태로 남겨 사람이 배정합니다.
 - "다음 주 금요일" 같은 상대 기한은 회의 날짜를 기준으로 실제 날짜로 바꿉니다.
-- 사용자가 회의 정리를 고친 뒤 **저장 후 업무 재생성**을 누르면, 고친 정리를 기준으로 Claude 가 업무만 다시 추출합니다. 원문은 담당자·마감일을 보충하는 데만 참고합니다.
+- 사용자가 회의 정리를 고친 뒤 **저장 후 업무 재생성**을 누르면, 고친 정리를 기준으로 Claude 가 업무만 다시 추출합니다. 긴 음성 원문 대신 지금 업무 목록(사람이 고친 담당자 · 마감일 포함)을 참고로 넘기고 effort 를 낮춰 몇 초 안에 끝납니다.
+- 재생성하는 동안에는 회의 정리와 업무 목록을 모두 잠가 수정할 수 없고, 끝나면 페이지가 자동으로 새로고침됩니다. 기존 업무와 배정 내용은 새 목록으로 교체됩니다.
 
 | `ai_status` | 의미 |
 | --- | --- |
@@ -191,7 +224,7 @@ sequenceDiagram
 - AI 분석을 쓰려면
   - Anthropic Console 에서 발급한 Claude API 키
   - Naver Cloud Platform CLOVA Speech 도메인의 Invoke URL, Secret Key
-- 업무 배정 메일을 보내려면 Gmail 계정의 앱 비밀번호
+- 메일(업무 배정 알림 · 아이디/비밀번호 찾기)을 보내려면 2단계 인증을 켠 Gmail 계정의 앱 비밀번호
 
 ### 2. 저장소 받기 및 패키지 설치
 
@@ -241,13 +274,15 @@ ANTHROPIC_WORKSPACE_ID = ''              # 키가 워크스페이스에 묶여 �
 CLOVA_SPEECH_INVOKE_URL = 'https://clovaspeech-gw.ncloud.com/external/v1/...'
 CLOVA_SPEECH_SECRET_KEY = '...'
 
-# 업무 배정 메일 (Gmail 앱 비밀번호)
+# 메일 (Gmail SMTP, 앱 비밀번호)
 EMAIL_HOST_USER = 'your-account@gmail.com'
 EMAIL_HOST_PASSWORD = 'app-password'
-DEFAULT_FROM_EMAIL = EMAIL_HOST_USER
+DEFAULT_FROM_EMAIL = f'MODI <{EMAIL_HOST_USER}>'   # 받는 사람에게 'MODI' 로 표시
 ```
 
-같은 이름의 환경변수(`SECRET_KEY`, `ANTHROPIC_API_KEY`, `CLOVA_SPEECH_INVOKE_URL` 등)로 설정해도 됩니다.
+같은 이름의 환경변수(`SECRET_KEY`, `ANTHROPIC_API_KEY`, `CLOVA_SPEECH_INVOKE_URL`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD` 등)로 설정해도 됩니다.
+
+> **메일이 안 보이면 스팸함을 확인하세요.** 새로 만든 Gmail 계정은 보낸 기록이 없어 처음 몇 통이 스팸으로 분류되기 쉽습니다. 받은 메일을 '스팸 아님'으로 표시하고 발신 주소를 연락처에 추가하면 이후에는 받은편지함으로 들어옵니다.
 
 ### 4. DB 마이그레이션 및 실행
 
@@ -268,19 +303,42 @@ python manage.py runserver
 
 > 개발 서버가 코드 변경으로 재시작되면 진행 중이던 AI 분석이 끊깁니다. 이 경우 회의록 상세 화면에서 **다시 분석**을 누르세요.
 
+> 모델이 바뀌면(예: 알림 추가) `python manage.py makemigrations base` → `python manage.py migrate` 를 다시 실행하세요.
+
+### 5. 마감 리마인더
+
+지연 · 오늘 마감 · 내일 마감 업무를 담당자별로 묶어 하루 한 번 메일과 사이트 알림을 보냅니다. 같은 날 여러 번 실행돼도 한 번만 보냅니다.
+
+- **개발 서버**: `runserver` 로 띄우면 `settings.TASK_REMINDER_HOUR`(기본 9시) 이후 서버 안에서 자동으로 한 번 실행됩니다. 끄려면 `TASK_REMINDER_HOUR = None`.
+- **배포 환경**: 작업 스케줄러(Windows) 나 cron 에 아래 명령을 매일 등록합니다. 메일 속 링크 주소는 `SITE_URL` 로 정합니다.
+
+```bash
+python manage.py send_task_reminders            # 발송
+python manage.py send_task_reminders --dry-run  # 대상 수만 확인
+```
+
 ## 주요 기능
 
-- **AI 회의록**: 녹음 파일 업로드 → 음성 인식 → 회의 정리(개요 / 주요 논의 / 결정 사항 / 추후 논의) 자동 생성, 음성 변환 원문 보기
+- **AI 회의록**: 녹음 파일 업로드 → 음성 인식 → 회의 정리(개요 / 지난 업무 점검 / 주요 논의 / 결정 사항 / 추후 논의) 자동 생성, 음성 변환 원문 보기
 - **회의 정리 수정 · 업무 재생성**: AI 정리를 직접 고쳐 저장하거나, 고친 내용을 기준으로 업무 목록 재생성
-- **업무 추출 · 배정**: 회의에서 정해진 업무를 담당자·마감일과 함께 추출하고, 회의록 상세에서 바로 수정·추가·삭제 후 배정
-- **업무 관리**: 내 업무 목록(진행 중 / 완료), 지연·마감 임박 알림, 완료 체크, 업무·프로젝트·해시태그 검색
+- **업무 추출 · 배정**: 회의에서 정해진 업무를 담당자·마감일과 함께 추출하고, 회의록 상세에서 업무 행을 클릭해 바로 수정·추가·삭제 후 배정
+- **지난 회의 연계**: 새 회의를 분석할 때 지난 회의의 미완료 업무 진행 상황을 자동으로 점검해 정리에 포함
+- **업무 관리**: 목록(진행 중 / 완료) · 보드(진행 중 / 완료, 카드를 끌어 완료 처리 · 되돌리기) · 캘린더(마감일 기준 월간 달력, `.ics` 로 Google 캘린더 · Outlook 에 가져오기), 지연·마감 임박 알림, 업무·프로젝트·해시태그 검색
+- **프로젝트 대시보드**: 프로젝트 상세의 업무 현황(전체 · 완료율 · 진행 중 · 지연), 참여자별 완료 / 진행 중 막대와 지연 건수, 마감일이 지난 업무 목록
 - **프로젝트 관리**: 프로젝트 생성·수정·삭제, 참여자 검색·초대, 계획서 등 첨부파일, 해시태그
 
 ## 부가 기능
 
-- 업무 배정 시 담당자에게 이메일 알림
+- 업무 배정 시 담당자에게 메일 알림
+  - 새로 배정됐거나 내용 · 담당자 · 마감일이 바뀐 업무, 아직 메일을 받지 않은 업무(AI 가 담당자를 정한 업무 포함)만 발송
+  - 담당자별로 한 통에 묶어 업무 내용 · 마감일 · 프로젝트 · 회의 이름과 '내 업무 보기' 링크를 보냄
+  - 발송에 실패한 업무는 다음 '배정 저장' 때 다시 보냄
 - 프로젝트 계획서·회의 자료를 AI 분석의 참고 자료로 활용 (용어 교정, 담당자·일정 판단)
-- 회원가입(아이디·이메일 중복 확인), 아이디 / 비밀번호 찾기, 개인정보 변경
+- 마감 리마인더: 매일 지연 · 오늘 · 내일 마감 업무를 담당자별로 묶어 메일 + 사이트 알림
+- 사이트 안 알림(헤더 종 아이콘): 업무 배정 · 변경, 마감 리마인더, AI 분석 완료 · 실패. 누르면 관련 화면으로 이동하며 읽음 처리
+- 사이드바: 참여 프로젝트 수 · 진행 중인 내 업무 수, 최근 수정한 프로젝트 5개 바로가기 (보고 있는 프로젝트 강조)
+- 회원가입(아이디·이메일 중복 확인), 개인정보 변경
+- 아이디 찾기(가입 이메일로 인증번호 확인), 비밀번호 찾기(아이디 + 이메일 확인 후 임시 비밀번호 메일 발송)
 - 다른 기기 로그인 시 기존 세션 자동 로그아웃
 - 첨부파일 권한 확인 후 다운로드 / 음성 재생
 
@@ -288,6 +346,6 @@ python manage.py runserver
 
 | 이름   | 포지션   | Contact                  |
 | ------ | -------- | ------------------------ |
-| 이성민 | 팀장     |  |
-| 전명준 | 팀원     |  |
-| 김승기 | 팀원     |  |
+| 이성민 | 팀장     |  orxuiw1103@gmail.com|
+| 전명준 | 팀원     |  mjun3793@naver.com|
+| 김승기 | 팀원     |  tropicana1235@gmail.com|

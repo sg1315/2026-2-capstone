@@ -1,0 +1,52 @@
+{# 업무 캘린더 (view=calendar). 마감일 기준 월간 달력. task_list.html 에서 include, 달 이동·검색 시 이 부분만 다시 받아온다. #}
+<div class="calendar">
+    <div class="calendar-nav">
+        <a class="btn btn-secondary btn-sm" href="?view=calendar&month={{ prev_month }}{% if q %}&q={{ q|urlencode }}{% endif %}" data-month="{{ prev_month }}" aria-label="이전 달">‹</a>
+        <h2 class="calendar-title">{{ month_start|date:"Y년 n월" }}</h2>
+        <a class="btn btn-secondary btn-sm" href="?view=calendar&month={{ next_month }}{% if q %}&q={{ q|urlencode }}{% endif %}" data-month="{{ next_month }}" aria-label="다음 달">›</a>
+        {% if month != this_month %}
+            <a class="btn btn-ghost btn-sm" href="?view=calendar&month={{ this_month }}{% if q %}&q={{ q|urlencode }}{% endif %}" data-month="{{ this_month }}">오늘</a>
+        {% endif %}
+        <div class="calendar-legend" aria-label="표시 안내">
+            <span><i class="calendar-legend-mark is-open" aria-hidden="true"></i>진행 중</span>
+            <span><i class="calendar-legend-mark is-overdue" aria-hidden="true"></i>지연</span>
+            <span><i class="calendar-legend-mark is-done" aria-hidden="true"></i>완료</span>
+        </div>
+    </div>
+
+    <table class="calendar-grid">
+        <thead>
+            <tr>{% for name in weekday_names %}<th scope="col" class="{% if forloop.first %}is-sun{% elif forloop.last %}is-sat{% endif %}">{{ name }}</th>{% endfor %}</tr>
+        </thead>
+        <tbody>
+            {% for week in weeks %}
+                <tr>
+                    {% for day in week %}
+                        <td class="calendar-day{% if not day.in_month %} is-outside{% endif %}{% if day.is_today %} is-today{% endif %}">
+                            <span class="calendar-date{% if forloop.first %} is-sun{% elif forloop.last %} is-sat{% endif %}">{{ day.date.day }}</span>
+                            {% if day.tasks %}
+                                <ul class="calendar-tasks">
+                                    {% for task in day.tasks %}
+                                        <li class="{% if forloop.counter > day_limit %}calendar-extra{% endif %}">
+                                            <a class="calendar-task{% if task.state == 'D' %} is-done{% elif task.is_overdue %} is-overdue{% endif %}"
+                                               href="{% url 'minutes_detail' task.minutes.project_id task.minutes_id %}#taskSection"
+                                               title="{{ task.content }} · {{ task.minutes.project.title }} · {{ task.state_label }}">{{ task.content }}</a>
+                                        </li>
+                                    {% endfor %}
+                                </ul>
+                                {% if day.extra %}
+                                    <button type="button" class="calendar-more" data-day-more aria-expanded="false"
+                                            data-label="+{{ day.extra }}건 더">+{{ day.extra }}건 더</button>
+                                {% endif %}
+                            {% endif %}
+                        </td>
+                    {% endfor %}
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+
+    {% if no_due_count %}
+        <p class="text-muted text-sm mt-2">마감일이 없는 진행 중 업무 {{ no_due_count }}건은 캘린더에 표시되지 않습니다. 목록 보기에서 확인하세요.</p>
+    {% endif %}
+</div>

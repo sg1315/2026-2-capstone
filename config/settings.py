@@ -159,6 +159,13 @@ EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD', 'ycktuxzsutidaxoc')
 # 받는 사람 메일함에 'MODI' 로 보이도록 표시 이름을 붙인다 (이름 없는 발신자는 스팸 점수가 올라감)
 DEFAULT_FROM_EMAIL = f'MODI <{EMAIL_HOST_USER}>'
 
+# 요청 밖에서 보내는 메일(마감 리마인더)의 링크 주소. 배포하면 실제 주소로 바꾼다
+SITE_URL = os.environ.get('SITE_URL', 'http://127.0.0.1:8000')
+
+# 마감 리마인더 (front/task_reminders.py): 매일 이 시각(0~23시) 이후 한 번, 담당자별로 메일 + 사이트 알림
+# runserver 로 띄우면 서버 안에서 자동으로 돈다. None 이면 자동 발송을 끄고 'python manage.py send_task_reminders' 로만 보낸다
+TASK_REMINDER_HOUR = 9
+
 # AI 회의록 분석 (base/ai). 키는 환경변수나 local_settings.py 에만 두고 저장소에 올리지 않는다.
 # Claude: https://console.anthropic.com 에서 발급한 API 키
 ANTHROPIC_API_KEY = os.environ.get('ANTHROPIC_API_KEY', '')

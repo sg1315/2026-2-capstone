@@ -1,3 +1,4 @@
+from .notifications import unread_count
 from .views.common import home_url
 from .views.project_views import get_user_projects
 from .views.task_views import my_tasks
@@ -17,4 +18,5 @@ def sidebar(request):
         context['sidebar_project_count'] = projects.count()
         context['sidebar_recent_projects'] = list(projects.order_by('-updated_at', '-id').only('id', 'title')[:5])
         context['sidebar_task_count'] = my_tasks(request.user).filter(complete_flag='N').count()
+        context['header_unread_count'] = unread_count(request.user)
     return context

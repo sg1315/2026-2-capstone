@@ -18,6 +18,29 @@
             {% if user.is_authenticated %}
 
                 <!-- 로그인 상태 -->
+                <!-- 알림: 종 아이콘을 누르면 최근 알림 목록을 받아와 보여준다 (notification_list) -->
+                <div class="header-notify" data-notify data-list-url="{% url 'notification_list' %}"
+                     data-count-url="{% url 'notification_count' %}" data-read-all-url="{% url 'notification_read_all_action' %}">
+                    <button type="button" class="header-notify-toggle" aria-haspopup="true" aria-expanded="false"
+                            aria-controls="headerNotifyPanel" data-notify-toggle
+                            aria-label="알림{% if header_unread_count %} (읽지 않은 알림 {{ header_unread_count }}개){% endif %}">
+                        <svg class="header-notify-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                            <path d="M6 9a6 6 0 1 1 12 0c0 4.5 2 6 2 6H4s2-1.5 2-6" />
+                            <path d="M10 19a2 2 0 0 0 4 0" />
+                        </svg>
+                        <span class="header-notify-count" data-notify-count {% if not header_unread_count %}hidden{% endif %}>{% if header_unread_count > 99 %}99+{% else %}{{ header_unread_count }}{% endif %}</span>
+                    </button>
+                    <div class="header-notify-panel" id="headerNotifyPanel" data-notify-panel hidden>
+                        <div class="header-notify-head">
+                            <strong>알림</strong>
+                            <button type="button" class="btn btn-ghost btn-sm" data-notify-read-all>모두 읽음</button>
+                        </div>
+                        <div class="header-notify-body" data-notify-body aria-live="polite">
+                            <p class="header-notify-empty">불러오는 중...</p>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- 이름 클릭 시 메뉴 (이름이 없으면 아이디 표시) -->
                 <div class="header-user-menu" data-user-menu>
                     <button type="button" class="header-user" aria-haspopup="true" aria-expanded="false"
@@ -93,6 +116,62 @@
                 toggle.focus();
             }
         });
+    })();
+
+    /* 알림: 종 아이콘을 누르면 최근 알림을 받아와 펼친다. 60초마다 읽지 않은 수를 확인한다 */
+    (() => {
+        const root = document.querySelector('[data-notify]');
+        if (!root) return;
+        const toggle = root.querySelector('[data-notify-toggle]');
+        const panel = root.querySelector('[data-notify-panel]');
+        const body = root.querySelector('[data-notify-body]');
+        const countBadge = root.querySelector('[data-notify-count]');
+        const POLL_MS = 60000;
+
+        function setCount(n) {
+            countBadge.hidden = !n;
+            countBadge.textContent = n > 99 ? '99+' : String(n);
+            toggle.setAttribute('aria-label', n ? '알림 (읽지 않은 알림 ' + n + '개)' : '알림');
+        }
+
+        async function loadList() {
+            try {
+                const response = await fetch(root.dataset.listUrl, { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+                if (!response.ok) throw new Error();
+                body.innerHTML = await response.text();
+            } catch (e) {
+                body.innerHTML = '<p class="header-notify-empty">알림을 불러오지 못했습니다.</p>';
+            }
+        }
+
+        function setOpen(open) {
+            panel.hidden = !open;
+            toggle.setAttribute('aria-expanded', String(open));
+            if (open) loadList();
+        }
+
+        toggle.addEventListener('click', () => setOpen(panel.hidden));
+        document.addEventListener('click', (e) => { if (!root.contains(e.target)) setOpen(false); });
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && !panel.hidden) { setOpen(false); toggle.focus(); }
+        });
+
+        root.querySelector('[data-notify-read-all]').addEventListener('click', async () => {
+            const { ok } = await postForm(root.dataset.readAllUrl, new FormData());
+            if (!ok) return;
+            setCount(0);
+            body.querySelectorAll('.notify-item.is-unread').forEach((el) => el.classList.remove('is-unread'));
+        });
+
+        async function poll() {
+            if (document.hidden) return;  // 다른 탭을 보고 있으면 건너뛴다
+            try {
+                const response = await fetch(root.dataset.countUrl, { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+                if (response.ok) setCount((await response.json()).unread);
+            } catch (e) { /* 다음 확인 때 다시 시도 */ }
+        }
+        setInterval(poll, POLL_MS);
+        document.addEventListener('visibilitychange', poll);
     })();
 </script>
 {% endif %}

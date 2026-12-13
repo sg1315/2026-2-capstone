@@ -85,6 +85,108 @@
         {% endif %}
     </section>
 
+    <!-- 업무 현황 (project_views.project_dashboard) -->
+    {% with d=dashboard %}
+    <section class="card mb-4 dashboard" aria-labelledby="dashboardTitle">
+        <div class="section-header mb-0">
+            <h2 class="section-title" id="dashboardTitle">업무 현황</h2>
+            <span class="text-muted text-sm">이 프로젝트의 모든 회의록에서 나온 업무 기준</span>
+        </div>
+
+        {% if d.totals.total %}
+            <div class="grid grid-4 mt-4" aria-label="업무 지표">
+                <div class="stat-card">
+                    <div>
+                        <p class="stat-label">전체 업무</p>
+                        <p class="stat-value">{{ d.totals.total }}건</p>
+                    </div>
+                </div>
+                <div class="stat-card">
+                    <div>
+                        <p class="stat-label">완료율</p>
+                        <p class="stat-value">{{ d.done_rate }}%</p>
+                        <p class="stat-note">완료 {{ d.totals.done }}건 / 전체 {{ d.totals.total }}건</p>
+                    </div>
+                </div>
+                <div class="stat-card">
+                    <div>
+                        <p class="stat-label">진행 중</p>
+                        <p class="stat-value">{{ d.totals.open }}건</p>
+                        <p class="stat-note">아직 완료되지 않은 업무</p>
+                    </div>
+                </div>
+                <div class="stat-card">
+                    <div>
+                        <p class="stat-label">지연</p>
+                        <p class="stat-value{% if d.totals.overdue %} text-danger{% endif %}">{{ d.totals.overdue }}건</p>
+                        <p class="stat-note">마감일이 지났는데 끝나지 않은 업무</p>
+                    </div>
+                </div>
+            </div>
+
+            {# 참여자별 업무: 막대 길이 = 맡은 업무 수(가장 많은 사람 기준), 칸 = 완료 / 진행 중. 숫자는 오른쪽 열에 그대로 #}
+            <div class="section-header mt-4 mb-0">
+                <h3 class="form-label mb-0">참여자별 업무</h3>
+                <div class="chart-legend" aria-label="범례">
+                    <span><i class="chart-swatch is-done" aria-hidden="true"></i>완료</span>
+                    <span><i class="chart-swatch is-open" aria-hidden="true"></i>진행 중</span>
+                </div>
+            </div>
+            <div class="table-wrap mt-2">
+                <table class="table member-chart">
+                    <thead>
+                        <tr>
+                            <th scope="col">담당자</th>
+                            <th scope="col" class="member-chart-bar-col"><span class="visually-hidden">업무 구성 막대</span></th>
+                            <th scope="col" class="text-right">완료</th>
+                            <th scope="col" class="text-right">진행 중</th>
+                            <th scope="col" class="text-right">지연</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for row in d.member_rows %}
+                            <tr>
+                                <th scope="row" class="member-chart-name{% if not row.user_id %} text-muted{% endif %}">{{ row.name }}</th>
+                                <td class="member-chart-bar-col">
+                                    {% if row.total %}
+                                        <div class="stack-bar" style="width: {{ row.bar_pct }}%" aria-hidden="true">
+                                            {% if row.done %}<span class="stack-seg is-done" style="flex-grow: {{ row.done }}" data-tip="{{ row.name }} · 완료 {{ row.done }}건 ({{ row.done_pct }}%)"></span>{% endif %}
+                                            {% if row.open %}<span class="stack-seg is-open" style="flex-grow: {{ row.open }}" data-tip="{{ row.name }} · 진행 중 {{ row.open }}건 ({{ row.open_pct }}%)"></span>{% endif %}
+                                        </div>
+                                    {% else %}
+                                        <span class="text-muted text-sm">맡은 업무 없음</span>
+                                    {% endif %}
+                                </td>
+                                <td class="text-right">{{ row.done }}</td>
+                                <td class="text-right">{{ row.open }}</td>
+                                <td class="text-right">{% if row.overdue %}<span class="badge badge-danger">지연 {{ row.overdue }}</span>{% else %}<span class="text-muted">0</span>{% endif %}</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+            {% if d.overdue_tasks %}
+                <h3 class="form-label mt-4">마감일이 지난 업무</h3>
+                <ul class="overdue-list">
+                    {% for task in d.overdue_tasks %}
+                        <li>
+                            <span class="badge badge-danger">{{ task.days_late }}일 지연</span>
+                            <a class="overdue-content" href="{% url 'minutes_detail' project.id task.minutes_id %}#taskSection" title="{{ task.content }}">{{ task.content }}</a>
+                            <span class="text-muted text-sm">{% if task.user %}{{ task.user.name|default:task.user.username }}{% else %}담당자 미지정{% endif %} · 마감 {{ task.due_at|date:"Y.m.d" }} · {{ task.minutes.title }}</span>
+                        </li>
+                    {% endfor %}
+                </ul>
+                {% if d.overdue_more %}<p class="text-muted text-sm mt-2">외 {{ d.overdue_more }}건</p>{% endif %}
+            {% endif %}
+        {% else %}
+            <p class="text-muted mt-4 mb-0">아직 업무가 없습니다. 회의록을 만들고 녹음 파일을 올리면 AI 가 업무를 뽑아 줍니다.</p>
+        {% endif %}
+    </section>
+    {% endwith %}
+
+    <div class="chart-tooltip" id="chartTooltip" role="tooltip" hidden></div>
+
     <!-- 회의록 목록 -->
     {# data-list-root: common.js 가 검색 입력 시 [data-list-results] 영역만 새로 받아온다 #}
     <section class="card" data-list-root>
@@ -102,4 +204,23 @@
         </div>
     </section>
 
+{% endblock %}
+
+{% block script %}
+<script>
+    /* 참여자별 업무 막대: 칸에 마우스를 올리면 '이름 · 상태 N건 (비율)' 툴팁 */
+    (() => {
+        const tip = document.getElementById('chartTooltip');
+        if (!tip) return;
+        document.addEventListener('mousemove', (e) => {
+            const seg = e.target.closest('[data-tip]');
+            if (!seg) { tip.hidden = true; return; }
+            tip.textContent = seg.dataset.tip;
+            tip.hidden = false;
+            const x = Math.min(e.clientX + 14, window.innerWidth - tip.offsetWidth - 8);
+            tip.style.left = x + 'px';
+            tip.style.top = (e.clientY - tip.offsetHeight - 10) + 'px';
+        });
+    })();
+</script>
 {% endblock %}

@@ -1,3 +1,4 @@
+import datetime
 import re
 from datetime import date
 
@@ -8,9 +9,10 @@ from django.core.exceptions import PermissionDenied
 from django.http import Http404
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
+from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from base.models import Minutes, Project, ProjectFile, ProjectHashtag, User, UserProject
+from base.models import Minutes, Project, ProjectFile, ProjectHashtag, Task, User, UserProject
 from .common import is_ajax, json_error, json_success, login_required_json, login_required_page
 from .files import (
     AUDIO_EXTENSIONS, PROJECT_FILE_EXTENSIONS, PROJECT_FILE_MAX_COUNT, PROJECT_FILE_MAX_SIZE,
@@ -399,6 +401,62 @@ def project_delete_action(request, project_id):
     return json_success(message, reverse('project_list'))
 
 
+DASHBOARD_OVERDUE_LIMIT = 5  # 대시보드에 보여줄 지연 업무 수
+
+
+def project_dashboard(project, members):
+    """
+    프로젝트 상세의 '업무 현황'
+    - 전체 / 완료율 / 진행 중 / 지연 지표
+    - 참여자별 완료 · 진행 중 · 지연 건수 (+ 담당자 미지정)
+    - 마감일이 지난 업무 (오래된 순 5건)
+    """
+    today = timezone.localdate()
+    today_start = timezone.make_aware(datetime.datetime.combine(today, datetime.time.min))
+    tasks = list(Task.objects.filter(minutes__project=project, minutes__use_flag='Y', use_flag='Y')
+                 .select_related('user', 'minutes'))
+
+    def bucket():
+        return {'done': 0, 'open': 0, 'overdue': 0, 'total': 0}
+
+    rows = {m.user_id: {'name': m.user.name or m.user.username, 'user_id': m.user_id, **bucket()} for m in members}
+    unassigned = {'name': '담당자 미지정', 'user_id': None, **bucket()}
+    totals = bucket()
+    overdue_tasks = []
+    for task in tasks:
+        key = 'done' if task.complete_flag == 'Y' else 'open'
+        is_overdue = key != 'done' and task.due_at is not None and task.due_at < today_start
+        # 프로젝트에서 빠진 사람의 업무는 '미지정' 줄에 합치지 않고 전체 숫자에만 넣는다
+        row = rows.get(task.user_id) if task.user_id else unassigned
+        for target in (totals, row) if row is not None else (totals,):
+            target[key] += 1
+            target['total'] += 1
+            if is_overdue:
+                target['overdue'] += 1
+        if is_overdue:
+            task.days_late = (today - timezone.localtime(task.due_at).date()).days
+            overdue_tasks.append(task)
+
+    member_rows = sorted(rows.values(), key=lambda r: (-r['total'], r['name']))
+    if unassigned['total']:
+        member_rows.append(unassigned)
+    max_total = max([r['total'] for r in member_rows] + [1])
+    for r in member_rows:
+        # 막대 길이 = 가장 많이 맡은 사람 대비 비율, 칸 = 그 사람 업무 안에서의 비율
+        r['bar_pct'] = round(r['total'] / max_total * 100, 1)
+        for key in ('done', 'open'):
+            r[f'{key}_pct'] = round(r[key] / r['total'] * 100, 1) if r['total'] else 0
+
+    overdue_tasks.sort(key=lambda t: t.due_at)
+    return {
+        'totals': totals,
+        'done_rate': round(totals['done'] / totals['total'] * 100) if totals['total'] else 0,
+        'member_rows': member_rows,
+        'overdue_tasks': overdue_tasks[:DASHBOARD_OVERDUE_LIMIT],
+        'overdue_more': max(0, len(overdue_tasks) - DASHBOARD_OVERDUE_LIMIT),
+    }
+
+
 @login_required_page
 def project_detail(request, project_id):
     """
@@ -420,8 +478,10 @@ def project_detail(request, project_id):
     if is_ajax(request):
         return render(request, 'minutes/_minute_items.html', context)
 
+    members = list(UserProject.objects.filter(project=project, use_flag='Y').select_related('user').order_by('id'))
     context.update({
-        'members': UserProject.objects.filter(project=project, use_flag='Y').select_related('user'),
+        'members': members,
+        'dashboard': project_dashboard(project, members),
         'minutes_total': Minutes.objects.filter(project=project, use_flag='Y').count(),
         'hashtags': ProjectHashtag.objects.filter(project=project, use_flag='Y').order_by('id'),
         'project_files': ProjectFile.objects.filter(project=project, use_flag='Y').order_by('id'),
