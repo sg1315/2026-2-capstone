@@ -44,7 +44,7 @@ MODI 는 회의 녹음 파일만 올리면 다음 과정을 자동으로 처리�
 | AI | Claude API (`anthropic`) | 회의 정리 + 업무 추출 (structured outputs) |
 | AI | Naver CLOVA Speech (`requests`) | 회의 음성 → 텍스트 변환 (화자 구분) |
 | 문서 파싱 | `python-docx`, `python-pptx`, `openpyxl`, `pypdf` | 계획서·회의 자료(docx/pptx/xlsx/pdf/hwpx 등)에서 텍스트 추출 |
-| 메일 | Gmail SMTP (`django.core.mail`) | 업무 배정 알림, 아이디 찾기 인증번호, 임시 비밀번호 메일 발송 |
+| 메일 | Gmail SMTP (`django.core.mail`) | 업무 배정 알림, 마감 리마인더, 아이디 찾기 인증번호, 임시 비밀번호 메일 발송 |
 
 ## 전체 아키텍처
 
@@ -57,7 +57,7 @@ flowchart LR
     subgraph Server["Django 서버"]
         direction TB
         Views["front/views<br/>화면 · Action(JSON) 뷰"]
-        Models["base/models<br/>User · Project · Minutes · Task"]
+        Models["base/models<br/>User · Project · Minutes · Task · Notification"]
         AI["base/ai<br/>pipeline · clova · claude · documents · prompts"]
         Thread["백그라운드 스레드<br/>(회의록 분석)"]
         Mail["front/task_mail.py<br/>백그라운드 스레드<br/>(업무 배정 메일)"]
@@ -80,7 +80,7 @@ flowchart LR
     Models --> DB
     Views --> Media
     AI -- "음성 파일" --> Clova
-    AI -- "원문 + 메모 + 참고 문서" --> Claude
+    AI -- "원문 + 메모 + 참고 문서 + 지난 미완료 업무" --> Claude
     Mail -- "업무 배정 메일" --> SMTP
     Reminder -- "마감 리마인더" --> SMTP
     Reminder --> Models
@@ -101,18 +101,18 @@ flowchart LR
 2026-2-capstone/
 ├── config/                 # Django 설정 (settings.py, urls.py, local_settings.py ← 직접 생성, 저장소에 올리지 않음)
 ├── base/                   # 도메인 계층
-│   ├── models/             #   user / project / minutes / task 모델
+│   ├── models/             #   user / project / minutes / task / notification 모델
 │   ├── ai/                 #   AI 분석 파이프라인
 │   │   ├── pipeline.py     #     분석 흐름 제어 (상태 관리, 업무 생성/교체)
 │   │   ├── clova.py        #     CLOVA Speech 음성 인식
 │   │   ├── claude.py       #     Claude API 호출 (Pydantic 스키마로 출력 형식 고정)
-│   │   ├── prompts.py      #     회의 정리 / 업무 재생성 프롬프트
+│   │   ├── prompts.py      #     회의 정리(지난 업무 점검 포함) / 업무 재생성 프롬프트
 │   │   └── documents.py    #     첨부 문서 텍스트 추출
 │   └── middleware/         #   중복 로그인 방지
 ├── front/                  # 화면 계층
-│   ├── views/              #   user / project / minutes / task / main 뷰
+│   ├── views/              #   user / project / minutes / task / notification / main 뷰
 │   ├── templates/          #   Django 템플릿 (layouts / includes(header·sidebar·footer) / 화면별)
-│   ├── context_processors.py #   모든 화면 공통 값 (사이드바 숫자, 최근 프로젝트)
+│   ├── context_processors.py #   모든 화면 공통 값 (사이드바 숫자, 최근 프로젝트, 읽지 않은 알림 수)
 │   ├── task_mail.py        #   업무 배정 알림 메일 (SMTP, 백그라운드 발송)
 │   ├── task_reminders.py   #   마감 리마인더 (메일 + 사이트 알림, 하루 한 번)
 │   ├── notifications.py    #   사이트 안 알림 생성 · 조회
@@ -141,6 +141,16 @@ erDiagram
 
 삭제는 실제로 지우지 않고 `use_flag='N'` 으로 숨김 처리합니다.
 
+- **업무 상태**: `Task.complete_flag` 하나로 진행 중(`N`) / 완료(`Y`)를 나타냅니다. 목록의 체크박스, 보드의 칸 이동이 모두 이 값을 바꿉니다.
+- **알림 종류** (`Notification.kind`)
+
+| 값 | 의미 | 받는 사람 |
+| --- | --- | --- |
+| `ASSIGN` | 새 업무 배정 | 담당자 |
+| `CHANGE` | 배정된 업무의 내용 · 마감일 변경 | 담당자 |
+| `DUE` | 마감 리마인더 (하루 한 번, 묶음) | 담당자 |
+| `AI` | 회의록 AI 분석 완료 · 실패 | 회의록 작성자 |
+
 ## 전체 프로세스
 
 ### 사용자 흐름
@@ -157,7 +167,7 @@ flowchart TD
     F -- "저장 후 업무 재생성" --> G["고친 정리 기준으로<br/>업무 목록 다시 추출"] --> E
     E --> H["업무 행 클릭 → 내용 · 담당자 · 마감일 수정<br/>업무 추가 / 삭제 → '배정 저장'"]
     H --> I["담당자에게 업무 배정 메일 발송<br/>(담당자별 1통 · 백그라운드)"]
-    I --> J["업무 관리 (내 업무)<br/>목록 · 보드(끌어서 상태 변경) · 캘린더(.ics 내보내기)"]
+    I --> J["업무 관리 (내 업무)<br/>목록 · 보드(끌어서 완료 처리) · 캘린더(.ics 내보내기)"]
     J --> K["매일 마감 리마인더<br/>(지연 · 오늘 · 내일 마감, 메일 + 알림)"]
 ```
 
@@ -181,14 +191,17 @@ sequenceDiagram
     S-->>T: "[00:12] A: ..." 형식의 원문
     T->>DB: transcript 저장
     T->>T: 계획서 · 회의 자료에서 텍스트 추출 (documents.py)
-    T->>C: 원문 + 메모 + 참고 문서 + 참여자 목록 + 회의 날짜
+    T->>DB: 같은 프로젝트 이전 회의의 미완료 업무 조회
+    T->>C: 원문 + 메모 + 참고 문서 + 지난 미완료 업무 + 참여자 목록 + 회의 날짜
     C-->>T: { summary, tasks[content, assignee_id, assignee_hint, due_date] }
     T->>DB: 기존 업무 숨김 → 새 업무 생성 · summary 저장 · ai_status = D(완료)
+    T->>DB: 작성자에게 분석 완료 알림
     U->>V: 상세 화면에서 결과 확인
 ```
 
 - 같은 프로젝트의 이전 회의에서 나온 **미완료 업무**를 함께 넘겨, 정리에 【지난 업무 점검】 구역(완료 보고 / 진행 중 / 지연 · 마감일 변경 / 언급되지 않은 업무)을 만듭니다. 지난 업무는 새 업무로 중복해서 만들지 않습니다.
 - 분석이 끝나거나 실패하면 회의록 작성자에게 사이트 알림을 보냅니다.
+- 회의 정리는 정확도를 위해 effort `high` 로 실행합니다. 출력 한도(`max_tokens`)에는 Claude 의 thinking 도 포함되므로 긴 회의를 고려해 32,000 토큰으로 잡았고, 그래도 응답이 중간에 끊기면 "AI 응답이 중간에 끊겨 해석하지 못했습니다" 로 실패 처리합니다.
 - 담당자는 참여자 목록에 있고 대화에서 근거가 분명할 때만 지정되며, 불확실하면 `미지정` + `(담당 추정: 화자 B)` 형태로 남겨 사람이 배정합니다.
 - "다음 주 금요일" 같은 상대 기한은 회의 날짜를 기준으로 실제 날짜로 바꿉니다.
 - 사용자가 회의 정리를 고친 뒤 **저장 후 업무 재생성**을 누르면, 고친 정리를 기준으로 Claude 가 업무만 다시 추출합니다. 긴 음성 원문 대신 지금 업무 목록(사람이 고친 담당자 · 마감일 포함)을 참고로 넘기고 effort 를 낮춰 몇 초 안에 끝납니다.
@@ -306,12 +319,12 @@ python manage.py send_task_reminders --dry-run  # 대상 수만 확인
 
 ## 주요 기능
 
-- **AI 회의록**: 녹음 파일 업로드 → 음성 인식 → 회의 정리(개요 / 주요 논의 / 결정 사항 / 추후 논의) 자동 생성, 음성 변환 원문 보기
+- **AI 회의록**: 녹음 파일 업로드 → 음성 인식 → 회의 정리(개요 / 지난 업무 점검 / 주요 논의 / 결정 사항 / 추후 논의) 자동 생성, 음성 변환 원문 보기
 - **회의 정리 수정 · 업무 재생성**: AI 정리를 직접 고쳐 저장하거나, 고친 내용을 기준으로 업무 목록 재생성
 - **업무 추출 · 배정**: 회의에서 정해진 업무를 담당자·마감일과 함께 추출하고, 회의록 상세에서 업무 행을 클릭해 바로 수정·추가·삭제 후 배정
 - **지난 회의 연계**: 새 회의를 분석할 때 지난 회의의 미완료 업무 진행 상황을 자동으로 점검해 정리에 포함
 - **업무 관리**: 목록(진행 중 / 완료) · 보드(진행 중 / 완료, 카드를 끌어 완료 처리 · 되돌리기) · 캘린더(마감일 기준 월간 달력, `.ics` 로 Google 캘린더 · Outlook 에 가져오기), 지연·마감 임박 알림, 업무·프로젝트·해시태그 검색
-- **프로젝트 대시보드**: 프로젝트 상세의 업무 현황(전체 · 완료율 · 남은 업무 · 지연), 참여자별 완료 / 진행 중 막대와 지연 건수, 마감일이 지난 업무 목록
+- **프로젝트 대시보드**: 프로젝트 상세의 업무 현황(전체 · 완료율 · 진행 중 · 지연), 참여자별 완료 / 진행 중 막대와 지연 건수, 마감일이 지난 업무 목록
 - **프로젝트 관리**: 프로젝트 생성·수정·삭제, 참여자 검색·초대, 계획서 등 첨부파일, 해시태그
 
 ## 부가 기능
