@@ -30,6 +30,7 @@ DOC_TYPE_DOCUMENT = '0'
 DOC_TYPE_AUDIO = '1'
 WEEKDAYS = '월화수목금토일'
 PREVIOUS_TASKS_LIMIT = 40  # 지난 회의 미완료 업무를 프롬프트에 넣는 최대 개수
+PREVIOUS_SUMMARY_MAX_CHARS = 4000  # 지난 회의 정리본을 프롬프트에 넣는 최대 글자 수
 
 
 def start_minutes_analysis(minutes):
@@ -59,16 +60,25 @@ def _set_status(minutes, status, message=None):
     minutes.save(update_fields=['ai_status', 'ai_message'])
 
 
-_SECTION_HEADER_RE = re.compile(r'\n*^[ \t]*(【[^】\n]+】)', re.MULTILINE)
+_SECTION_HEADER_RE = re.compile(r'[ \t]*\n*[ \t]*(【[^】\n]+】)[ \t]*\n*')
+_INLINE_ITEM_RE = re.compile(r'[ \t]+-[ \t]+(?=\S)')
+_ITEM_LINE_RE = re.compile(r'^[ \t]*- ', re.MULTILINE)
 
 
 def format_summary(text):
     """
-    회의 정리의 구역 제목(【회의 개요】, 【주요 논의】 ...) 앞에 빈 줄을 하나 넣어 구역을 나눈다.
+    회의 정리를 구역 제목(【회의 개요】 ...)은 한 줄에 따로, 구역 사이는 빈 줄 하나로 맞춘다.
+    AI 가 줄바꿈 없이 한 덩어리로 돌려준 경우('【회의 개요】 - 항목1 - 항목2 【주요 논의】 ...')는
+    ' - ' 마다 줄을 나눈다. (줄 맨 앞 '- ' 항목이 하나라도 있으면 정상 결과로 보고 본문은 건드리지 않는다)
     여러 번 적용해도 결과가 같다. AI 결과·사용자 수정 저장 시, 그리고 화면에 보여줄 때(예전 데이터) 쓴다.
     """
     text = (text or '').replace('\r\n', '\n').strip()
-    return _SECTION_HEADER_RE.sub(lambda m: '\n\n' + m.group(1), text).strip()
+    squashed = not _ITEM_LINE_RE.search(text)  # 줄을 나누기 전에 판단해야 한다
+    text = _SECTION_HEADER_RE.sub(lambda m: '\n\n' + m.group(1) + '\n', text).strip()
+    if squashed:
+        text = _INLINE_ITEM_RE.sub('\n- ', text)
+        text = re.sub(r'(】)\n?-[ \t]+', r'\1\n- ', text)
+    return text
 
 
 def parse_due_date(value):
@@ -99,10 +109,32 @@ def _project_members(minutes):
     ]
 
 
+# 지난 회의 정리본 안의 '지난 회의' 구역(그 전 회의 이야기)은 넘기지 않는다. 다음 【 구역 제목 전까지
+_PREVIOUS_SECTION_RE = re.compile(r'【지난 (?:회의 요약|업무 점검)】[^【]*')
+
+
+def _previous_meeting(minutes):
+    """
+    같은 프로젝트에서 이 회의 바로 전에 만든, 정리본이 있는 회의록.
+    새 회의 정리의 【지난 회의 요약】 구역을 만드는 데 쓴다. 없으면 None
+    """
+    prev = (Minutes.objects
+            .filter(project=minutes.project, use_flag='Y', created_at__lt=minutes.created_at)
+            .exclude(summary__isnull=True).exclude(summary='')
+            .order_by('-created_at', '-id').first())
+    if not prev:
+        return None
+    return {
+        'date': f'{timezone.localtime(prev.created_at):%Y-%m-%d}',
+        'title': prev.title,
+        'summary': _PREVIOUS_SECTION_RE.sub('', format_summary(prev.summary)).strip()[:PREVIOUS_SUMMARY_MAX_CHARS],
+    }
+
+
 def _previous_open_tasks(minutes):
     """
     같은 프로젝트의 이전 회의(이 회의보다 먼저 만든 회의록)에서 나온, 아직 끝나지 않은 업무.
-    새 회의 정리의 【지난 업무 점검】 구역을 만드는 데 쓴다. 마감일 빠른 순 (기한 없는 업무는 뒤)
+    같은 업무를 새로 또 만들지 않도록 AI 에 참고로 넘긴다. 마감일 빠른 순 (기한 없는 업무는 뒤)
     """
     tasks = (Task.objects
              .filter(minutes__project=minutes.project, minutes__use_flag='Y',
@@ -236,6 +268,7 @@ def run_minutes_analysis(minutes_id):
             transcript=transcript,
             documents=documents,
             previous_tasks=_previous_open_tasks(minutes),
+            previous_meeting=_previous_meeting(minutes),
         )
     except (SpeechError, AnalysisError) as e:
         _set_status(minutes, 'F', str(e))

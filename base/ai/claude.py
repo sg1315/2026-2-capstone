@@ -47,7 +47,7 @@ def analyze_minutes(**prompt_kwargs) -> MinutesAnalysis:
     # Haiku 5.5 의 기본 effort(medium)는 같은 원문에서도 실행마다 업무 수가 크게 흔들렸다 (예: 3~8건).
     # high 로 올리면 거의 일정해진다 (7·7·6건). 대신 정리 시간이 약 10~30초 -> 35~60초로 늘지만,
     # 최초 분석은 백그라운드에서 돌기 때문에 사용자가 기다리는 요청을 붙잡지 않는다.
-    # max_tokens 에는 thinking 도 포함된다. 16000 일 때 지난 업무 점검까지 하는 긴 회의에서
+    # max_tokens 에는 thinking 도 포함된다. 16000 일 때 지난 회의 내용까지 함께 읽는 긴 회의에서
     # thinking 이 한도를 거의 다 써서 정리가 중간에 끊긴 적이 있어 넉넉히 잡는다.
     return _parse(MINUTES_SYSTEM_PROMPT, build_minutes_user_prompt(**prompt_kwargs), MinutesAnalysis, 32000,
                   effort='high')
