@@ -43,7 +43,7 @@ def _run_in_thread(task_ids, task_list_url):
         connection.close()  # 스레드마다 DB 연결이 따로 열리므로 직접 닫는다
 
 
-def _format_due(due_at):
+def format_due(due_at):
     if not due_at:
         return '미정'
     day = timezone.localtime(due_at).date()
@@ -64,7 +64,7 @@ def _build_message(user, tasks, task_list_url):
         lines += [
             f'[업무 {no}]' if len(tasks) > 1 else '[업무]',
             f'- 내용: {task.content}',
-            f'- 마감일: {_format_due(task.due_at)}',
+            f'- 마감일: {format_due(task.due_at)}',
             f'- 프로젝트: {minutes.project.title}',
             f'- 회의: {minutes.title}',
             '',
@@ -75,8 +75,13 @@ def _build_message(user, tasks, task_list_url):
 
     subject = (f'[MODI] 새로운 업무 {len(tasks)}건이 배정되었습니다.' if len(tasks) > 1
                else f'[MODI] 새로운 업무가 배정되었습니다: {tasks[0].content[:40]}')
+    return build_email(subject, '\n'.join(lines), user.email)
+
+
+def build_email(subject, body, to_email):
+    """MODI 발신 메일 한 통. 업무 배정 / 마감 리마인더 공통"""
     return EmailMessage(
-        subject, '\n'.join(lines), settings.DEFAULT_FROM_EMAIL, [user.email],
+        subject, body, settings.DEFAULT_FROM_EMAIL, [to_email],
         # 기본 Message-ID 는 PC 이름(예: @SG-DESKTOP.kornet)으로 붙어 스팸으로 분류되기 쉽다 -> 발신 주소의 도메인 사용
         headers={'Message-ID': make_msgid(domain=settings.EMAIL_HOST_USER.rpartition('@')[2] or None)},
     )

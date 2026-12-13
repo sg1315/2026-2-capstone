@@ -3,7 +3,7 @@ from typing import List, Optional
 
 import anthropic
 from django.conf import settings
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from .prompts import (
     MINUTES_SYSTEM_PROMPT, TASKS_SYSTEM_PROMPT, build_minutes_user_prompt, build_tasks_user_prompt,
@@ -36,7 +36,7 @@ def _client():
     workspace_id = getattr(settings, 'ANTHROPIC_WORKSPACE_ID', '')
     return anthropic.Anthropic(
         api_key=settings.ANTHROPIC_API_KEY or None,
-        timeout=300.0,
+        timeout=600.0,  # 긴 회의는 thinking + 정리에 몇 분 걸릴 수 있다
         # 워크스페이스에 묶이지 않은 키는 요청마다 이 헤더가 있어야 한다 (없으면 400)
         default_headers={'anthropic-workspace-id': workspace_id} if workspace_id else None,
     )
@@ -47,7 +47,9 @@ def analyze_minutes(**prompt_kwargs) -> MinutesAnalysis:
     # Haiku 5.5 의 기본 effort(medium)는 같은 원문에서도 실행마다 업무 수가 크게 흔들렸다 (예: 3~8건).
     # high 로 올리면 거의 일정해진다 (7·7·6건). 대신 정리 시간이 약 10~30초 -> 35~60초로 늘지만,
     # 최초 분석은 백그라운드에서 돌기 때문에 사용자가 기다리는 요청을 붙잡지 않는다.
-    return _parse(MINUTES_SYSTEM_PROMPT, build_minutes_user_prompt(**prompt_kwargs), MinutesAnalysis, 16000,
+    # max_tokens 에는 thinking 도 포함된다. 16000 일 때 지난 업무 점검까지 하는 긴 회의에서
+    # thinking 이 한도를 거의 다 써서 정리가 중간에 끊긴 적이 있어 넉넉히 잡는다.
+    return _parse(MINUTES_SYSTEM_PROMPT, build_minutes_user_prompt(**prompt_kwargs), MinutesAnalysis, 32000,
                   effort='high')
 
 
@@ -81,6 +83,9 @@ def _parse(system, user_prompt, output_format, max_tokens, effort=None):
         raise AnalysisError(f'Claude API 오류 ({e.status_code}). 잠시 후 다시 분석해 주세요.') from e
     except anthropic.APIConnectionError as e:
         raise AnalysisError('Claude API 서버에 연결하지 못했습니다.') from e
+    except ValidationError as e:
+        # SDK 가 응답을 스키마로 해석하다 실패: 대부분 출력 한도에 걸려 JSON 이 중간에 끊긴 경우
+        raise AnalysisError('AI 응답이 중간에 끊겨 해석하지 못했습니다. 다시 분석해 주세요.') from e
 
     if response.stop_reason == 'refusal':
         raise AnalysisError('AI 가 이 회의 내용의 분석을 거절했습니다.')

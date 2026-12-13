@@ -1,0 +1,19 @@
+{# 헤더 알림 목록 (notification_list). 누르면 읽음 처리 후 관련 화면으로 이동 (notification_open) #}
+{% if notifications %}
+    <ul class="notify-list">
+        {% for item in notifications %}
+            <li>
+                <a class="notify-item{% if item.read_flag == 'N' %} is-unread{% endif %}" href="{% url 'notification_open' item.id %}">
+                    <span class="notify-kind is-{{ item.kind|lower }}" aria-hidden="true">{% if item.kind == 'ASSIGN' %}＋{% elif item.kind == 'CHANGE' %}✎{% elif item.kind == 'DUE' %}⏰{% else %}✦{% endif %}</span>
+                    <span class="notify-text">
+                        <span class="notify-label">{{ item.get_kind_display }}{% if item.read_flag == 'N' %}<span class="visually-hidden"> (읽지 않음)</span>{% endif %}</span>
+                        <span class="notify-message">{{ item.message }}</span>
+                        <time class="notify-time" datetime="{{ item.created_at|date:'c' }}">{{ item.created_at|timesince }} 전</time>
+                    </span>
+                </a>
+            </li>
+        {% endfor %}
+    </ul>
+{% else %}
+    <p class="header-notify-empty">새 알림이 없습니다.</p>
+{% endif %}

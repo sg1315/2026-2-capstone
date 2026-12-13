@@ -2,6 +2,7 @@ from django.urls import path
 
 from .views import main_views
 from .views import minutes_views
+from .views import notification_views
 from .views import project_views
 from .views import task_views
 from .views import user_views
@@ -34,6 +35,14 @@ urlpatterns = [
     # 업무 관리 (내 업무)
     path('tasks/', task_views.task_list, name='task_list'),
     path('tasks/<int:task_id>/completeAction/', task_views.task_complete_action, name='task_complete_action'),
+    path('tasks/<int:task_id>/statusAction/', task_views.task_status_action, name='task_status_action'),
+    path('tasks/calendar.ics', task_views.task_calendar_ics, name='task_calendar_ics'),
+
+    # 사이트 안 알림 (헤더 종 아이콘)
+    path('notifications/', notification_views.notification_list, name='notification_list'),
+    path('notifications/count/', notification_views.notification_count, name='notification_count'),
+    path('notifications/<int:notification_id>/open/', notification_views.notification_open, name='notification_open'),
+    path('notifications/readAllAction/', notification_views.notification_read_all_action, name='notification_read_all_action'),
 
     # 프로젝트
     path('project/', project_views.project_list, name='project_list'),
