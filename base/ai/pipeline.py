@@ -11,6 +11,7 @@
 """
 import datetime
 import logging
+import re
 import threading
 
 from django.conf import settings
@@ -18,7 +19,7 @@ from django.db import close_old_connections, connection, transaction
 from django.utils import timezone
 
 from base.models import Minutes, MinutesFile, ProjectFile, Task, UserProject
-from .claude import AnalysisError, analyze_minutes
+from .claude import AnalysisError, analyze_minutes, extract_tasks
 from .clova import SpeechError, transcribe
 from .documents import collect_documents
 
@@ -56,6 +57,18 @@ def _set_status(minutes, status, message=None):
     minutes.save(update_fields=['ai_status', 'ai_message'])
 
 
+_SECTION_HEADER_RE = re.compile(r'\n*^[ \t]*(【[^】\n]+】)', re.MULTILINE)
+
+
+def format_summary(text):
+    """
+    회의 정리의 구역 제목(【회의 개요】, 【주요 논의】 ...) 앞에 빈 줄을 하나 넣어 구역을 나눈다.
+    여러 번 적용해도 결과가 같다. AI 결과·사용자 수정 저장 시, 그리고 화면에 보여줄 때(예전 데이터) 쓴다.
+    """
+    text = (text or '').replace('\r\n', '\n').strip()
+    return _SECTION_HEADER_RE.sub(lambda m: '\n\n' + m.group(1), text).strip()
+
+
 def parse_due_date(value):
     """'YYYY-MM-DD' -> 그날 23:59 (잘못된 값이면 None)"""
     try:
@@ -77,6 +90,84 @@ def _reference_files(minutes):
             + [('회의 자료', f.path, f.name) for f in meeting if f.path])
 
 
+def _project_members(minutes):
+    return [
+        {'id': up.user_id, 'name': up.user.name, 'username': up.user.username}
+        for up in UserProject.objects.filter(project=minutes.project, use_flag='Y').select_related('user')
+    ]
+
+
+def _meeting_date(minutes):
+    day = timezone.localtime(minutes.created_at).date()
+    return f'{day:%Y-%m-%d} ({WEEKDAYS[day.weekday()]})'
+
+
+def _replace_tasks(minutes, extracted, members, user):
+    """
+    이 회의록의 기존 업무를 숨기고 AI 가 뽑은 업무(extracted: ExtractedTask 목록)로 교체한다.
+    호출하는 쪽에서 transaction.atomic() 안에서 부른다. -> 만든 업무 수
+    """
+    member_ids = {m['id'] for m in members}
+    Task.objects.filter(minutes=minutes, use_flag='Y').update(
+        use_flag='N', updated_by=user, updated_at=timezone.now()
+    )
+    tasks = []
+    for item in extracted:
+        content = item.content.strip()
+        if not content:
+            continue
+        assignee_id = item.assignee_id if item.assignee_id in member_ids else None  # 목록 밖 id 는 버린다
+        if assignee_id is None and item.assignee_hint.strip():
+            content += f' (담당 추정: {item.assignee_hint.strip()})'
+        tasks.append(Task(
+            minutes=minutes,
+            user_id=assignee_id,
+            content=content,
+            due_at=parse_due_date(item.due_date),
+            complete_flag='N',
+            created_by=user,
+            updated_by=user,
+        ))
+    Task.objects.bulk_create(tasks)
+    return len(tasks)
+
+
+def regenerate_tasks(minutes, user):
+    """
+    사용자가 고친 회의 정리(minutes.summary)를 기준으로 업무 목록만 다시 만든다. (요청 안에서 바로 실행)
+    회의 정리는 호출 전에 저장되어 있어야 한다. 실패하면 AnalysisError (기존 업무는 그대로 남는다) -> 만든 업무 수
+    """
+    members = _project_members(minutes)
+    # 음성 원문 대신 지금 업무 목록(사람이 고친 담당자·마감일 포함)을 참고로 넘긴다 -> 입력이 훨씬 짧아 빠르다
+    current_tasks = [
+        {
+            'content': t.content or '',
+            'assignee_id': t.user_id,
+            'assignee_name': (t.user.name or t.user.username) if t.user else '',
+            'due_date': f'{timezone.localtime(t.due_at):%Y-%m-%d}' if t.due_at else '',
+        }
+        for t in Task.objects.filter(minutes=minutes, use_flag='Y').select_related('user').order_by('id')
+    ]
+    try:
+        result = extract_tasks(
+            project_title=minutes.project.title,
+            meeting_title=minutes.title,
+            meeting_date=_meeting_date(minutes),
+            members=members,
+            summary=minutes.summary or '',
+            memo=minutes.content,
+            current_tasks=current_tasks,
+        )
+    except AnalysisError:
+        raise
+    except Exception as e:
+        logger.exception('업무 목록 재생성 실패 (minutes_id=%s)', minutes.id)
+        raise AnalysisError('업무 목록을 만드는 중 알 수 없는 오류가 발생했습니다.') from e
+
+    with transaction.atomic():
+        return _replace_tasks(minutes, result.tasks, members, user)
+
+
 def run_minutes_analysis(minutes_id):
     minutes = Minutes.objects.select_related('project', 'created_by').get(pk=minutes_id)
     audio = (MinutesFile.objects
@@ -92,16 +183,12 @@ def run_minutes_analysis(minutes_id):
         minutes.transcript = transcript
         minutes.save(update_fields=['transcript'])
 
-        members = [
-            {'id': up.user_id, 'name': up.user.name, 'username': up.user.username}
-            for up in UserProject.objects.filter(project=minutes.project, use_flag='Y').select_related('user')
-        ]
+        members = _project_members(minutes)
         documents, skipped = collect_documents(_reference_files(minutes))
-        meeting_day = timezone.localtime(minutes.created_at).date()
         analysis = analyze_minutes(
             project_title=minutes.project.title,
             meeting_title=minutes.title,
-            meeting_date=f'{meeting_day:%Y-%m-%d} ({WEEKDAYS[meeting_day.weekday()]})',
+            meeting_date=_meeting_date(minutes),
             members=members,
             memo=minutes.content,
             transcript=transcript,
@@ -115,33 +202,11 @@ def run_minutes_analysis(minutes_id):
         _set_status(minutes, 'F', '분석 중 알 수 없는 오류가 발생했습니다.')
         return
 
-    member_ids = {m['id'] for m in members}
-    author = minutes.created_by
     with transaction.atomic():
         # 다시 분석하면 이전에 만든 업무는 숨기고 새 결과로 교체
-        Task.objects.filter(minutes=minutes, use_flag='Y').update(
-            use_flag='N', updated_by=author, updated_at=timezone.now()
-        )
-        tasks = []
-        for item in analysis.tasks:
-            content = item.content.strip()
-            if not content:
-                continue
-            assignee_id = item.assignee_id if item.assignee_id in member_ids else None  # 목록 밖 id 는 버린다
-            if assignee_id is None and item.assignee_hint.strip():
-                content += f' (담당 추정: {item.assignee_hint.strip()})'
-            tasks.append(Task(
-                minutes=minutes,
-                user_id=assignee_id,
-                content=content,
-                due_at=parse_due_date(item.due_date),
-                complete_flag='N',
-                created_by=author,
-                updated_by=author,
-            ))
-        Task.objects.bulk_create(tasks)
+        _replace_tasks(minutes, analysis.tasks, members, minutes.created_by)
 
-        minutes.summary = analysis.summary.strip()
+        minutes.summary = format_summary(analysis.summary)
         minutes.ai_status = 'D'
         # 완료 시에는 참고하지 못한 문서를 안내 문구로 남긴다
         minutes.ai_message = ('참고하지 못한 문서: ' + ', '.join(skipped))[:1000] if skipped else None

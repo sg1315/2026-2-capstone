@@ -15,14 +15,22 @@
     font-family: var(--font-sans);
 }
 
+/*
+ * 헤더는 화면 전체 폭을 쓰고 로고는 왼쪽 끝, 버튼은 오른쪽 끝에 붙는다 (넓은 모니터에서도 가운데로 몰리지 않게).
+ * 좌우 여백은 아래 콘텐츠와 줄을 맞춘다: 기본(메인/로그인) = 메인 페이지 섹션 여백, 작업 화면 = sidebar 메뉴 시작 위치
+ */
 .header-inner {
     display: flex;
-    width: min(1440px, calc(100% - 64px));
+    width: 100%;
     min-height: 78px;
-    margin: 0 auto;
+    padding-inline: clamp(32px, 5.1vw, 82px);
     align-items: center;
     justify-content: space-between;
     gap: 28px;
+}
+
+.workspace-page .header-inner {
+    padding-inline: 27px;   /* .app-sidebar 좌우 패딩 15px + .sidebar-link 패딩 12px */
 }
 
 .header-logo {
@@ -202,56 +210,6 @@
     color: #747C7F;
 }
 
-.sidebar-workspace {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin: 13px 0 28px;
-    padding: 11px 10px;
-    border: 1px solid var(--modi-line-warm);
-    border-radius: 9px;
-    background: #fff;
-    box-shadow: 0 3px 12px rgba(45,52,55,.045);
-}
-
-.workspace-mark {
-    display: grid;
-    flex: 0 0 34px;
-    height: 34px;
-    place-items: center;
-    font-size: 16px;
-    font-weight: 800;
-    border-radius: 8px;
-    color: #fff;
-    background: var(--modi-ink);
-}
-
-.workspace-copy {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    min-width: 0;
-    gap: 2px;
-}
-
-.workspace-copy strong {
-    overflow: hidden;
-    color: #263548;
-    font-size: 12px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.workspace-copy span {
-    color: #9AA5B3;
-    font-size: 10px;
-}
-
-.workspace-chevron {
-    color: #8D9AA9;
-    font-size: 17px;
-}
-
 .sidebar-nav {
     display: flex;
     flex-direction: column;
@@ -306,6 +264,55 @@
     height: 1px;
     margin: 25px 4px 23px;
     background: #ECE8E3;
+}
+
+/* 최근 프로젝트 바로가기 */
+.sidebar-recent {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.sidebar-recent-link {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 34px;
+    padding: 0 12px;
+    font-size: 12px;
+    font-weight: 500;
+    border-radius: var(--radius-control);
+    color: #66778A;
+    transition: background .18s,color .18s;
+}
+
+.sidebar-recent-link:hover {
+    color: var(--modi-ink);
+    background: #F7F5F2;
+}
+
+.sidebar-recent-link.is-current {
+    color: var(--modi-ink);
+    font-weight: 700;
+}
+
+.sidebar-recent-dot {
+    flex: 0 0 6px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #C9D2DB;
+}
+
+.sidebar-recent-link.is-current .sidebar-recent-dot {
+    background: var(--modi-blue);
+}
+
+.sidebar-recent-title {
+    overflow: hidden;
+    min-width: 0;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .sidebar-help-card {
@@ -497,17 +504,6 @@
     border-radius: 50%;
     background: var(--modi-blue);
     box-shadow: 0 0 0 3px rgba(80,176,209,.12);
-}
-
-@media (max-width: 1000px) {
-    .sidebar-workspace {
-        gap: 7px;
-        padding-inline: 7px;
-    }
-
-    .workspace-copy strong {
-        font-size: 11px;
-    }
 }
 
 /* sidebar 끝 */
@@ -1076,3 +1072,38 @@ a.file-name:hover { color: var(--modi-blue-strong); text-decoration: underline; 
 .user-chip-remove:hover { color: var(--color-white); background: var(--color-danger); }
 
 /* workspace 끝 */
+
+/* 회의록 상세: AI 회의 정리 수정 */
+.summary-input {
+    min-height: 320px;
+    font-size: 15px;
+    line-height: 1.85;
+}
+
+/* 회의록 상세: 업무 목록 (행을 클릭하면 아래에 편집 패널이 열림) */
+.task-help { font-size: var(--font-size-sm); }
+.task-table.is-editable tr[data-task-row] { cursor: pointer; }
+/* 회의 정리 저장/업무 재생성 중: 업무 목록 잠금 */
+#taskForm.is-locked .task-table tr[data-task-row] { cursor: not-allowed; }
+#taskForm.is-locked .task-table { opacity: 0.6; }
+.task-table tr[data-task-row]:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: -2px;
+}
+.task-table tr[data-task-row].is-open td { background: var(--color-brand-50); border-bottom-color: transparent; }
+.task-table tr[data-task-row].is-deleted [data-view] {
+    color: var(--color-text-muted);
+    text-decoration: line-through;
+}
+.task-table tr[data-task-row] .badge { margin-left: var(--space-2); vertical-align: middle; }
+.task-table .task-edit-row > td {
+    padding: 0 1rem 1rem;
+    background: var(--color-brand-50);
+}
+.table tbody tr.task-edit-row:hover { background: transparent; }
+.task-table th:nth-child(2), .task-table th:nth-child(3) { width: 9rem; }
+.summary-input[readonly] {
+    color: var(--color-text-muted);
+    background: var(--color-gray-50);
+    cursor: progress;
+}

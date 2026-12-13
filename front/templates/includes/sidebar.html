@@ -4,17 +4,6 @@
 
     {% if user.is_authenticated %}
 
-        <!-- 로그인한 사용자에게만 워크스페이스 메뉴 표시 -->
-        <div class="sidebar-topline">WORKSPACE</div>
-        <div class="sidebar-workspace">
-            <div class="workspace-mark">{{ user.name|default:user.username|slice:":1" }}</div>
-            <div class="workspace-copy">
-                <strong>{{ user.name|default:user.username }} Workspace</strong>
-                <span>협업 공간</span>
-            </div>
-            <span class="workspace-chevron" aria-hidden="true">⌄</span>
-        </div>
-
         <nav class="sidebar-nav">
             {% with url_name=request.resolver_match.url_name %}
             <a class="sidebar-link{% if url_name in 'project_list project_create project_detail minutes_create minutes_detail' %} is-active{% endif %}" href="{% url 'project_list' %}">
@@ -30,6 +19,24 @@
             </a>
             {% endwith %}
         </nav>
+
+        {# 최근 수정한 프로젝트 바로가기 (지금 보고 있는 프로젝트는 강조) #}
+        {% if sidebar_recent_projects %}
+            <div class="sidebar-divider"></div>
+            <div class="sidebar-mini-label" id="sidebarRecentLabel">최근 프로젝트</div>
+            <nav class="sidebar-recent" aria-labelledby="sidebarRecentLabel">
+                {% with current_project_id=request.resolver_match.kwargs.project_id %}
+                {% for project in sidebar_recent_projects %}
+                    <a class="sidebar-recent-link{% if project.id == current_project_id %} is-current{% endif %}"
+                       href="{% url 'project_detail' project.id %}" title="{{ project.title }}"
+                       {% if project.id == current_project_id %}aria-current="page"{% endif %}>
+                        <span class="sidebar-recent-dot" aria-hidden="true"></span>
+                        <span class="sidebar-recent-title">{{ project.title }}</span>
+                    </a>
+                {% endfor %}
+                {% endwith %}
+            </nav>
+        {% endif %}
 
     {% else %}
 
