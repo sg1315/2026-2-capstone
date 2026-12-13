@@ -1,11 +1,5 @@
 import json
 
-import logging
-logger = logging.getLogger(__name__)
-
-from django.conf import settings
-from django.core.mail import send_mail
-
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
@@ -18,6 +12,7 @@ from django.views.decorators.http import require_POST
 from base.ai.claude import AnalysisError
 from base.ai.pipeline import format_summary, parse_due_date, regenerate_tasks, start_minutes_analysis
 from base.models import Minutes, MinutesFile, Task, UserProject
+from ..task_mail import send_task_assignment_mails_later
 from .common import json_error, json_success, login_required_json, login_required_page
 from .files import (
     AUDIO_EXTENSIONS, AUDIO_MAX_SIZE, DOCUMENT_EXTENSIONS, MINUTES_DOC_MAX_COUNT, MINUTES_DOC_MAX_SIZE,
@@ -360,51 +355,6 @@ def minutes_summary_save_action(request, project_id, minutes_id):
     return json_success(message, detail_url + '#taskSection')
 
 
-def _send_task_assignment_emails(task_ids):
-    """업무 배정 이메일 발송. 발송 성공한 업무만 send_flag='Y' 처리"""
-    for task_id in task_ids:
-        try:
-            task = Task.objects.select_related('user', 'minutes').get(
-                pk=task_id,
-                use_flag='Y',
-            )
-
-            if not task.user or not task.user.email:
-                continue
-
-            due_date = (
-                timezone.localtime(task.due_at).strftime('%Y년 %m월 %d일')
-                if task.due_at else '미정'
-            )
-
-            subject = '[MODI] 새로운 업무가 배정되었습니다.'
-
-            message = (
-                f"안녕하세요, {task.user.name or task.user.username}님.\n\n"
-                f"MODI에서 새로운 업무가 배정되었습니다.\n\n"
-                f"[업무 내용]\n{task.content}\n\n"
-                f"[마감 날짜]\n{due_date}\n\n"
-                f"업무 내용을 확인하고 마감일까지 완료해 주세요.\n\n"
-                f"감사합니다.\nMODI 드림"
-            )
-
-            sent_count = send_mail(
-                subject,
-                message,
-                settings.DEFAULT_FROM_EMAIL,
-                [task.user.email],
-                fail_silently=False,
-            )
-
-            if sent_count == 1:
-                Task.objects.filter(pk=task_id).update(send_flag='Y')
-
-        except Exception:
-            logger.exception(
-                '업무 배정 이메일 발송 실패 (Task ID: %s)',
-                task_id,
-            )
-
 def _clean_task_rows(raw, minutes, member_ids):
     """
     업무 배정 화면에서 보낸 JSON -> (rows, error)
@@ -526,15 +476,14 @@ def minutes_tasks_save_action(request, project_id, minutes_id):
                     **({'send_flag': 'N'} if changed else {}),
                 )
 
+                # 내용·담당자·마감일이 바뀌었거나, 아직 메일을 못 받은 업무 (AI 가 만든 업무는 send_flag 가 비어 있음)
                 if row['user_id'] and (
-                    changed or old_task.send_flag == 'N'
+                    changed or old_task.send_flag != 'Y'
                 ):
                     pending_task_ids.append(row['id'])
 
-        if pending_task_ids:
-            transaction.on_commit(
-                lambda ids=tuple(pending_task_ids): _send_task_assignment_emails(ids)
-            )
+        # 커밋 뒤 백그라운드에서 담당자별로 묶어 메일 발송 (저장 응답을 기다리게 하지 않는다)
+        send_task_assignment_mails_later(pending_task_ids, request.build_absolute_uri(reverse('task_list')))
 
     unassigned = Task.objects.filter(
         minutes=minutes,
@@ -543,6 +492,8 @@ def minutes_tasks_save_action(request, project_id, minutes_id):
     ).count()
 
     message = '업무 배정을 저장했습니다.' + (
+        ' 새로 배정된 담당자에게 알림 메일을 보냅니다.' if pending_task_ids else ''
+    ) + (
         f' 담당자가 없는 업무가 {unassigned}건 남아 있습니다.'
         if unassigned else ''
     )

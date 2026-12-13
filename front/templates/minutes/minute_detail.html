@@ -173,6 +173,7 @@
                         <form class="stack mt-2" id="taskForm" action="{% url 'minutes_tasks_save_action' project.id minutes.id %}" novalidate>
                             {% csrf_token %}
                             <div class="alert alert-danger" role="alert" data-form-alert hidden></div>
+                            <p class="alert alert-info mb-0" id="taskBusy" role="status" hidden>고친 회의 정리를 기준으로 업무 목록을 새로 만들고 있습니다. 끝나면 자동으로 새로고침되며, 그동안 업무 목록은 수정할 수 없습니다.</p>
                             {% if not members %}
                                 <div class="alert alert-warning"><p>프로젝트 참여자가 없습니다. 프로젝트 수정에서 참여자를 먼저 추가해 주세요.</p></div>
                             {% endif %}
@@ -339,6 +340,8 @@
     const summaryForm = document.getElementById('summaryForm');
     let taskDirty = false;      // 업무 목록에 저장하지 않은 변경이 있는지
     let leavingBySubmit = false;
+    let taskLocked = false;     // 회의 정리 저장/업무 재생성 중에는 업무 목록을 고칠 수 없다
+    let setTaskLocked = null;   // 업무 목록 잠금/해제 (업무 목록 영역에서 정의)
     if (summaryForm) {
         const summaryView = document.getElementById('summaryView');
         const summaryInput = document.getElementById('summaryInput');
@@ -382,13 +385,12 @@
 
             // 전송 중(특히 업무 재생성 중)에는 회의 정리 입력란과 버튼, 업무 목록 편집을 잠근다
             const summaryBusy = document.getElementById('summaryBusy');
-            const taskFormButtons = taskForm ? taskForm.querySelectorAll('button') : [];
             function lockSummary(locked) {
                 summaryInput.readOnly = locked;
                 summaryInput.setAttribute('aria-busy', String(locked));
                 summaryForm.querySelectorAll('button').forEach((b) => { b.disabled = locked; });
-                taskFormButtons.forEach((b) => { b.disabled = locked; });
                 summaryBusy.hidden = !(locked && regenerate);
+                if (typeof setTaskLocked === 'function') setTaskLocked(locked, regenerate);
             }
             lockSummary(true);
             setSubmitting(submitter, true, regenerate ? '업무 목록 만드는 중...' : '저장 중...');
@@ -401,10 +403,18 @@
 
             if (ok || status === 401) {
                 leavingBySubmit = true;
-                const target = result.redirect_url || window.location.href;
-                window.location.href = target;
-                // 같은 주소 + #해시 로만 바뀌면 이동이 일어나지 않으므로 새로고침
-                if (target.split('#')[0] === window.location.href.split('#')[0]) window.location.reload();
+                // 서버가 주는 주소는 상대 경로라 절대 주소로 바꿔서 비교한다
+                const target = new URL(result.redirect_url || window.location.href, window.location.href);
+                const samePage = target.origin === window.location.origin
+                    && target.pathname === window.location.pathname
+                    && target.search === window.location.search;
+                if (samePage) {
+                    // 같은 페이지에서 #해시만 바꾸면 이동이 일어나지 않으므로 해시를 바꾼 뒤 직접 새로고침
+                    history.replaceState(null, '', target.href);
+                    window.location.reload();
+                } else {
+                    window.location.href = target.href;
+                }
                 return;
             }
             setSubmitting(submitter, false);
@@ -435,6 +445,24 @@
             taskDirty = true;
             resetButton.hidden = false;
         }
+
+        // 잠그면 열린 편집 패널을 닫고, 모든 입력란·버튼을 막고, 행 클릭도 무시한다
+        const taskBusy = document.getElementById('taskBusy');
+        setTaskLocked = (locked, regenerating) => {
+            taskLocked = locked;
+            taskForm.setAttribute('aria-busy', String(locked));
+            taskForm.classList.toggle('is-locked', locked);
+            taskForm.querySelectorAll('button').forEach((b) => { b.disabled = locked; });
+            allRows().forEach((row) => {
+                if (locked) setOpen(row, false);
+                row.tabIndex = locked ? -1 : 0;
+                editorOf(row).querySelectorAll('[data-field]').forEach((f) => {
+                    // 삭제 예정 업무는 원래 잠겨 있으므로 풀 때도 그대로 둔다
+                    f.disabled = locked || row.dataset.deleted === 'true';
+                });
+            });
+            taskBusy.hidden = !(locked && regenerating);
+        };
 
         function setOpen(row, open) {
             editorOf(row).hidden = !open;
@@ -485,6 +513,7 @@
 
         // 행 클릭/Enter 로 편집 패널 열고 닫기
         taskRows.addEventListener('click', (e) => {
+            if (taskLocked) return;
             const row = e.target.closest('[data-task-row]');
             if (row) {
                 setOpen(row, editorOf(row).hidden);
@@ -520,6 +549,7 @@
             renumber();
         });
         taskRows.addEventListener('keydown', (e) => {
+            if (taskLocked) return;
             const row = e.target.closest('[data-task-row]');
             if (!row || e.target !== row || (e.key !== 'Enter' && e.key !== ' ')) return;
             e.preventDefault();

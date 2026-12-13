@@ -156,7 +156,8 @@ EMAIL_USE_TLS = True
 EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER', 'modi.service.kr@gmail.com')
 EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD', 'ycktuxzsutidaxoc')
 
-DEFAULT_FROM_EMAIL = EMAIL_HOST_USER
+# 받는 사람 메일함에 'MODI' 로 보이도록 표시 이름을 붙인다 (이름 없는 발신자는 스팸 점수가 올라감)
+DEFAULT_FROM_EMAIL = f'MODI <{EMAIL_HOST_USER}>'
 
 # AI 회의록 분석 (base/ai). 키는 환경변수나 local_settings.py 에만 두고 저장소에 올리지 않는다.
 # Claude: https://console.anthropic.com 에서 발급한 API 키
