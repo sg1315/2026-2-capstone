@@ -55,8 +55,8 @@ def _build_message(user, tasks, task_list_url):
     lines = [
         f'안녕하세요, {name}님.',
         '',
-        f'MODI에서 새로운 업무 {len(tasks)}건이 배정되었습니다.' if len(tasks) > 1
-        else 'MODI에서 새로운 업무가 배정되었습니다.',
+        f'Modi에서 새로운 업무 {len(tasks)}건이 배정되었습니다.' if len(tasks) > 1
+        else 'Modi에서 새로운 업무가 배정되었습니다.',
         '',
     ]
     for no, task in enumerate(tasks, 1):
@@ -71,10 +71,10 @@ def _build_message(user, tasks, task_list_url):
         ]
     if task_list_url:
         lines += ['내 업무 보기:', task_list_url, '']
-    lines += ['업무 내용을 확인하고 마감일까지 완료해 주세요.', '', '감사합니다.', 'MODI 드림']
+    lines += ['업무 내용을 확인하고 마감일까지 완료해 주세요.', '', '감사합니다.', 'Modi 드림']
 
-    subject = (f'[MODI] 새로운 업무 {len(tasks)}건이 배정되었습니다.' if len(tasks) > 1
-               else f'[MODI] 새로운 업무가 배정되었습니다: {tasks[0].content[:40]}')
+    subject = (f'[Modi] 새로운 업무 {len(tasks)}건이 배정되었습니다.' if len(tasks) > 1
+               else f'[Modi] 새로운 업무가 배정되었습니다: {tasks[0].content[:40]}')
     return build_email(subject, '\n'.join(lines), user.email)
 
 
