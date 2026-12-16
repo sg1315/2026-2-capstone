@@ -346,6 +346,6 @@ python manage.py send_task_reminders --dry-run  # 대상 수만 확인
 
 | 이름   | 포지션   | Contact                  |
 | ------ | -------- | ------------------------ |
-| 이성민 | 팀장     |  orxuiw1103@gmail.com|
+| 이성민 | 팀장     |  seovynn@gmail.com|
 | 전명준 | 팀원     |  mjun3793@naver.com|
 | 김승기 | 팀원     |  tropicana1235@gmail.com|
